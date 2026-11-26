@@ -1,0 +1,2660 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1c1917" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="description" content="もちチェイン - おもちをつなげて連鎖させる、CPU対戦型の落ち物パズル" />
+  <title>もちチェイン Mochi Chain - 1P vs CPU</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --background: #1c1917;
+      --card: #292524;
+      --foreground: #f5f5f4;
+      --muted-foreground: #a8a29e;
+      --border: #44403c;
+      --primary: #dc2626;
+      --primary-foreground: #ffffff;
+      --secondary: #44403c;
+      --secondary-foreground: #f5f5f4;
+    }
+    html, body { touch-action: manipulation; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+    body { min-height: 100vh; font-family: "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", system-ui, sans-serif; }
+    #p1-canvas, #p2-canvas, .touch-pad button { touch-action: none; }
+    .touch-pad { display: none; }
+    @media (pointer: coarse) {
+      .touch-pad { display: grid; }
+      .desktop-pad { display: none !important; }
+    }
+    canvas {
+      image-rendering: auto;
+      display: block;
+    }
+    .key-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      font-family: monospace;
+      font-size: 12px;
+      line-height: 1.2;
+    }
+    @keyframes popBanner {
+      0% { transform: scale(0.5) translateY(8px); opacity: 0; }
+      25% { transform: scale(1.12) translateY(-2px); opacity: 1; }
+      80% { transform: scale(1) translateY(0); opacity: 1; }
+      100% { transform: scale(0.92) translateY(-6px); opacity: 0; }
+    }
+    .chain-banner {
+      animation: popBanner 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    @keyframes pulseBeat {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.15); }
+    }
+    .bgm-playing {
+      display: inline-block;
+      animation: pulseBeat 0.55s infinite ease-in-out;
+    }
+    #game-root { position: relative; min-height: 480px; }
+    .screen {
+      position: absolute; inset: 0; z-index: 30; border-radius: 0.75rem; overflow: auto;
+      display: flex; flex-direction: column; align-items: center; justify-content: safe center;
+      transition: opacity .35s ease;
+    }
+    .screen.hidden-screen { opacity: 0; pointer-events: none; }
+    #title-screen { background: radial-gradient(120% 90% at 50% 0%, #3a2523 0%, #1c1917 55%, #0f0d0c 100%); }
+    #title-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: .5; }
+    .logo {
+      font-weight: 900; font-size: clamp(36px, 9vw, 56px); letter-spacing: .04em; line-height: 1.05; color: #fff7ed;
+      text-shadow: 0 2px 0 #dc2626, 0 4px 0 #991b1b, 0 6px 0 #5f1111, 0 10px 22px rgba(0,0,0,.6);
+    }
+    .logo-sub { letter-spacing: .55em; font-size: 12px; color: #fca5a5; font-weight: 700; padding-left: .55em; }
+    @keyframes mochiHop {
+      0%, 100% { transform: translateY(0) scale(1, 1); }
+      35% { transform: translateY(-9px) scale(.95, 1.06); }
+      55% { transform: translateY(0) scale(1.1, .9); }
+      70% { transform: translateY(0) scale(.98, 1.02); }
+    }
+    .hop { animation: mochiHop 1.6s ease-in-out infinite; transform-origin: 50% 100%; }
+    .crest {
+      width: 42px; height: 42px; border-radius: 9999px; display: flex; align-items: center; justify-content: center;
+      font-weight: 900; font-size: 21px; border: 2px solid currentColor; background: rgba(0,0,0,.25);
+      font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif;
+    }
+    .cpu-card { transition: transform .15s, border-color .15s, background .15s; }
+    .cpu-card[aria-pressed="true"] { border-color: #f87171; background: rgba(220, 38, 38, .18); transform: translateY(-2px); }
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+    .blink { animation: blink 1.4s ease-in-out infinite; }
+    @media (pointer: coarse) { .kb-only { display: none; } }
+    #result-screen { background: rgba(12, 10, 9, .72); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-2 select-none">
+  <div id="game-root" class="bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] rounded-xl p-3 shadow-sm max-w-[760px] mx-auto outline-none" tabindex="0">
+
+    <!-- Title Screen -->
+    <div id="title-screen" class="screen p-4">
+      <canvas id="title-canvas"></canvas>
+      <div class="relative z-10 flex flex-col items-center gap-3 w-full max-w-[460px]">
+        <div class="flex items-end gap-1 h-[46px]">
+          <canvas data-mochi="1" width="40" height="40" class="hop" style="animation-delay:0s"></canvas>
+          <canvas data-mochi="2" width="40" height="40" class="hop" style="animation-delay:.12s"></canvas>
+          <canvas data-mochi="3" width="40" height="40" class="hop" style="animation-delay:.24s"></canvas>
+          <canvas data-mochi="4" width="40" height="40" class="hop" style="animation-delay:.36s"></canvas>
+          <canvas data-mochi="5" width="40" height="40" class="hop" style="animation-delay:.48s"></canvas>
+        </div>
+        <div class="text-center">
+          <div class="logo">もちチェイン</div>
+          <div class="logo-sub mt-2">MOCHI CHAIN</div>
+        </div>
+        <div class="w-full">
+          <div class="text-xs text-[var(--muted-foreground)] text-center mb-1.5">― 対戦相手をえらぶ ―</div>
+          <div id="cpu-cards" class="grid grid-cols-5 gap-1.5"></div>
+          <div id="cpu-desc" class="text-xs text-center text-[var(--muted-foreground)] mt-1.5 min-h-[18px]"></div>
+        </div>
+        <button id="btn-title-start" class="w-full max-w-[280px] py-3 rounded-xl bg-[var(--primary)] text-white font-extrabold text-lg tracking-widest shadow-lg shadow-red-900/40 hover:brightness-110 active:scale-95 transition">対戦スタート</button>
+        <div class="flex gap-2">
+          <button id="btn-howto" class="text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] bg-black/20 hover:bg-black/40 transition">あそびかた</button>
+          <button id="btn-title-sound" class="text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] bg-black/20 hover:bg-black/40 transition">🔊 音ON</button>
+        </div>
+        <div id="howto" class="hidden w-full text-xs leading-relaxed bg-black/30 border border-[var(--border)] rounded-xl p-3">
+          <div class="font-bold mb-1">ルール</div>
+          <div class="text-[var(--muted-foreground)] mb-2">同じ色のおもちを4つ以上つなげると消えます。消えたあとに落ちてきたおもちがまたつながると連鎖。連鎖するほど相手に多くの「おじゃまもち」を送れます。相手の3列目が上までつまったら勝ち。</div>
+          <div class="font-bold mb-1">操作</div>
+          <div class="text-[var(--muted-foreground)]">PC: ←→ 移動 / ↓ 高速落下 / Z・X 回転 / Space 即設置 / P 一時停止<br>スマホ: 下のボタン、または盤面スワイプ（左右=移動・下にはらう=即設置・タップ=回転）</div>
+        </div>
+        <div class="kb-only text-xs text-[var(--muted-foreground)] blink">Enter でスタート　←→ で相手をえらぶ</div>
+      </div>
+    </div>
+
+    <!-- Result Screen -->
+    <div id="result-screen" class="screen hidden-screen p-4">
+      <div class="flex flex-col items-center gap-2 bg-[var(--card)] border border-[var(--border)] rounded-2xl px-8 py-6 shadow-2xl">
+        <canvas id="result-mochi" width="64" height="64" class="hop"></canvas>
+        <div id="result-title" class="logo" style="font-size:40px">かち！</div>
+        <div id="result-sub" class="text-sm text-[var(--muted-foreground)]"></div>
+        <div class="flex gap-2 mt-2">
+          <button id="btn-again" class="px-4 py-2 rounded-xl bg-[var(--primary)] text-white font-bold active:scale-95 transition">もう一度</button>
+          <button id="btn-result-title" class="px-4 py-2 rounded-xl border border-[var(--border)] bg-[var(--background)] font-bold active:scale-95 transition">タイトルへ</button>
+        </div>
+        <div class="kb-only text-xs text-[var(--muted-foreground)] mt-1">Enter: もう一度 / Esc: タイトル</div>
+      </div>
+    </div>
+    <!-- Top Header & Controls -->
+    <div class="flex flex-wrap items-center justify-between gap-1.5 pb-2 mb-2 border-b border-[var(--border)]">
+      <div class="flex items-center gap-2">
+        <span class="font-bold text-base tracking-tight">🍡 もちチェイン</span>
+        <span class="text-xs px-2 py-0.5 rounded-full bg-[var(--secondary)] text-[var(--secondary-foreground)] font-medium">VS CPU</span>
+        <span id="win-counter" class="text-xs text-[var(--muted-foreground)] font-mono ml-0.5">1P 0 - 0 CPU</span>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1.5">
+        <label for="cpu-select" class="text-xs text-[var(--muted-foreground)]">相手:</label>
+        <select id="cpu-select" class="text-xs bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] rounded-md px-1.5 py-1 focus:outline-none">
+          <option value="0">Lv.1 こまいぬ</option>
+          <option value="1">Lv.2 たぬき</option>
+          <option value="2" selected>Lv.3 きつね</option>
+          <option value="3">Lv.4 てんぐ</option>
+          <option value="4">Lv.5 おに大将</option>
+        </select>
+
+        <label for="bgm-select" class="text-xs text-[var(--muted-foreground)] ml-0.5">🎵BGM:</label>
+        <select id="bgm-select" class="text-xs bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] rounded-md px-1.5 py-1 focus:outline-none">
+          <option value="auto" selected>自動 (相手連動)</option>
+          <option value="0">1: ぺったんポップ</option>
+          <option value="1">2: ライバル戦</option>
+          <option value="2">3: おに大将戦</option>
+          <option value="off">BGM OFF</option>
+        </select>
+
+        <button id="btn-sound" class="text-xs px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:opacity-80 transition" title="サウンド全体のON/OFF (M)">
+          <span id="sound-icon" class="bgm-playing">🔊</span> 音ON
+        </button>
+        <button id="btn-pause" class="text-xs px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:opacity-80 transition">
+          一時停止 (P)
+        </button>
+        <button id="btn-to-title" class="text-xs px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:opacity-80 transition">
+          タイトル
+        </button>
+        <button id="btn-start" class="text-xs font-semibold px-2.5 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition">
+          新規対戦 (R)
+        </button>
+      </div>
+    </div>
+
+    <!-- Main Battle Stage -->
+    <div id="stage-wrap" class="flex justify-center">
+    <div id="stage" class="grid grid-cols-[168px_144px_168px] gap-2 items-start justify-items-center w-[496px]">
+      <!-- 1P Board Area -->
+      <div class="flex flex-col items-center w-full">
+        <div class="flex items-center justify-between w-[168px] mb-1">
+          <span class="text-xs font-bold text-blue-500">1P (あなた)</span>
+          <span id="p1-score" class="text-xs font-mono font-semibold">0000000</span>
+        </div>
+        <!-- Ojama Warning Bar -->
+        <div class="w-[168px] h-[26px] mb-1 px-1.5 rounded bg-[var(--background)] border border-[var(--border)] flex items-center justify-between">
+          <canvas id="p1-ojama-canvas" width="120" height="22"></canvas>
+          <span id="p1-ojama-text" class="text-xs font-mono text-[var(--muted-foreground)]">0</span>
+        </div>
+        <!-- 1P Field Canvas -->
+        <div class="relative rounded-lg overflow-hidden border-2 border-[var(--border)] shadow-inner bg-[#131722]">
+          <canvas id="p1-canvas" width="168" height="336"></canvas>
+          <div id="p1-overlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center p-2"></div>
+        </div>
+      </div>
+
+      <!-- Center Column: W-NEXT, Offset Status & Controls -->
+      <div class="flex flex-col items-center justify-between h-[390px] w-full py-0.5">
+        <!-- NEXT & NEXT2 -->
+        <div class="w-full bg-[var(--background)] border border-[var(--border)] rounded-lg p-2 flex flex-col items-center">
+          <div class="text-xs font-semibold text-[var(--muted-foreground)] mb-1">NEXT / W-NEXT</div>
+          <div class="flex items-center justify-between w-full px-1">
+            <!-- 1P Next -->
+            <div class="flex flex-col items-center">
+              <span class="text-xs text-blue-500 font-semibold mb-0.5">1P</span>
+              <canvas id="p1-next-canvas" width="54" height="76"></canvas>
+            </div>
+            <div class="h-14 w-[1px] bg-[var(--border)]"></div>
+            <!-- CPU Next -->
+            <div class="flex flex-col items-center">
+              <span class="text-xs text-rose-500 font-semibold mb-0.5">CPU</span>
+              <canvas id="p2-next-canvas" width="54" height="76"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Match Info / Rule Status -->
+        <div class="w-full bg-[var(--background)] border border-[var(--border)] rounded-lg p-2 text-center">
+          <div id="status-badge" class="text-xs font-bold text-[var(--foreground)] truncate">もちチェイン</div>
+          <div id="cpu-thought" class="text-xs text-[var(--muted-foreground)] mt-0.5 truncate">画面クリックまたはキー操作でBGM開始</div>
+          <div class="flex items-center justify-center gap-2 mt-1 text-xs font-mono text-[var(--muted-foreground)]">
+            <span id="timer-display">00:00</span>
+            <span>|</span>
+            <span id="rate-display">レート:70</span>
+          </div>
+        </div>
+
+        <!-- Touch / Mouse Mini Pad & Key Guide -->
+        <div class="desktop-pad w-full bg-[var(--background)] border border-[var(--border)] rounded-lg p-2 flex flex-col gap-1.5">
+          <div class="grid grid-cols-3 gap-1">
+            <button data-act="rotL" class="text-xs py-1 rounded border border-[var(--border)] bg-[var(--card)] active:scale-95 font-medium" title="左回転 (Z)">↶ Z</button>
+            <button data-act="drop" class="text-xs py-1 rounded border border-[var(--border)] bg-[var(--card)] active:scale-95 font-medium" title="即設置 (Space)">⏬ Space</button>
+            <button data-act="rotR" class="text-xs py-1 rounded border border-[var(--border)] bg-[var(--card)] active:scale-95 font-medium" title="右回転 (X / ↑)">↷ X/↑</button>
+            <button data-act="left" class="text-xs py-1 rounded border border-[var(--border)] bg-[var(--card)] active:scale-95 font-medium" title="左移動 (←)">◀</button>
+            <button data-act="down" class="text-xs py-1 rounded border border-[var(--border)] bg-[var(--card)] active:scale-95 font-medium" title="高速落下 (↓)">▼</button>
+            <button data-act="right" class="text-xs py-1 rounded border border-[var(--border)] bg-[var(--card)] active:scale-95 font-medium" title="右移動 (→)">▶</button>
+          </div>
+          <div class="text-xs text-[var(--muted-foreground)] leading-tight text-center">
+            <span class="key-badge">←→</span>移動 <span class="key-badge">↓</span>落下 <span class="key-badge">Z/X</span>回転
+          </div>
+        </div>
+      </div>
+
+      <!-- CPU Board Area -->
+      <div class="flex flex-col items-center w-full">
+        <div class="flex items-center justify-between w-[168px] mb-1">
+          <span id="cpu-name-label" class="text-xs font-bold text-rose-500">CPU (きつね)</span>
+          <span id="p2-score" class="text-xs font-mono font-semibold">0000000</span>
+        </div>
+        <!-- Ojama Warning Bar -->
+        <div class="w-[168px] h-[26px] mb-1 px-1.5 rounded bg-[var(--background)] border border-[var(--border)] flex items-center justify-between">
+          <canvas id="p2-ojama-canvas" width="120" height="22"></canvas>
+          <span id="p2-ojama-text" class="text-xs font-mono text-[var(--muted-foreground)]">0</span>
+        </div>
+        <!-- CPU Field Canvas -->
+        <div class="relative rounded-lg overflow-hidden border-2 border-[var(--border)] shadow-inner bg-[#131722]">
+          <canvas id="p2-canvas" width="168" height="336"></canvas>
+          <div id="p2-overlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center p-2"></div>
+        </div>
+      </div>
+    </div>
+    </div>
+
+    <!-- Touch Pad (smartphone) -->
+    <div class="touch-pad grid-cols-3 gap-2 mt-3">
+      <button data-act="rotL" class="py-3 rounded-xl border border-[var(--border)] bg-[var(--background)] text-lg font-bold active:scale-95">↶</button>
+      <button data-act="drop" class="py-3 rounded-xl border border-[var(--border)] bg-[var(--background)] text-lg font-bold active:scale-95">⏬</button>
+      <button data-act="rotR" class="py-3 rounded-xl border border-[var(--border)] bg-[var(--background)] text-lg font-bold active:scale-95">↷</button>
+      <button data-act="left" class="py-4 rounded-xl border border-[var(--border)] bg-[var(--background)] text-xl font-bold active:scale-95">◀</button>
+      <button data-act="down" class="py-4 rounded-xl border border-[var(--border)] bg-[var(--background)] text-xl font-bold active:scale-95">▼</button>
+      <button data-act="right" class="py-4 rounded-xl border border-[var(--border)] bg-[var(--background)] text-xl font-bold active:scale-95">▶</button>
+      <div class="col-span-3 text-xs text-center text-[var(--muted-foreground)]">盤面スワイプでも操作可：左右=移動 / 下にはらう=即設置 / タップ=回転（左半分↶・右半分↷）</div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // ==========================================
+      // 1. 定数・もちチェインテーブル
+      // ==========================================
+      const COLS = 6;
+      const VISIBLE_ROWS = 12;
+      const TOTAL_ROWS = 13; // r=0: 隠し段(13段目), r=1..12: 表示段(12段)
+      const CELL = 28; // 6 * 28 = 168px, 12 * 28 = 336px
+
+      // 色定義 (1:赤, 2:緑, 3:青, 4:黄, 5:紫, 6:おじゃま)
+      const MOCHI_PALETTE = {
+        1: { main: '#ef4444', light: '#fca5a5', dark: '#991b1b', name: 'いちご' },
+        2: { main: '#22c55e', light: '#86efac', dark: '#166534', name: 'よもぎ' },
+        3: { main: '#3b82f6', light: '#93c5fd', dark: '#1e40af', name: 'ソーダ' },
+        4: { main: '#eab308', light: '#fef08a', dark: '#854d0e', name: 'きなこ' },
+        5: { main: '#a855f7', light: '#d8b4fe', dark: '#6b21a8', name: 'あんこ' },
+        6: { main: '#cbd5e1', light: '#f8fafc', dark: '#475569', name: 'おじゃま' }
+      };
+
+      const CHAIN_BONUS = [
+        0, 0, 8, 16, 32, 64, 96, 128, 160, 192,
+        224, 256, 288, 320, 352, 384, 416, 448, 480, 512
+      ];
+      const CONN_BONUS = (count) => {
+        if (count <= 4) return 0;
+        if (count >= 11) return 10;
+        return count - 3;
+      };
+      const COLOR_BONUS = [0, 0, 3, 6, 12, 24];
+
+      const CHAIN_CALLS = [
+        '',
+        'ぽんっ！',
+        'ぺたん！',
+        'ぺったん！',
+        'よいしょー！',
+        'あっぱれ！',
+        'いよっ、千両！',
+        'もちもち〜ん！',
+        'もちもち〜ん！！',
+        'もっちも〜〜ん！！！'
+      ];
+
+      const CPU_PROFILES = [
+        {
+          name: 'こまいぬ',
+          moveInterval: 340,
+          softDropSpeed: 0.14,
+          targetChain: 2,
+          useLookahead: false,
+          noRotation: false,
+          bgmTrack: 0,
+          desc: 'まずは2連鎖を狙う入門相手'
+        },
+        {
+          name: 'たぬき',
+          moveInterval: 230,
+          softDropSpeed: 0.22,
+          targetChain: 3,
+          useLookahead: false,
+          noRotation: false,
+          bgmTrack: 0,
+          desc: '2〜3連鎖をコツコツ組む初級者'
+        },
+        {
+          name: 'きつね',
+          moveInterval: 150,
+          softDropSpeed: 0.34,
+          targetChain: 4,
+          useLookahead: true,
+          noRotation: false,
+          bgmTrack: 1,
+          desc: 'NEXTを読んで3〜4連鎖＆相殺を狙う'
+        },
+        {
+          name: 'てんぐ',
+          moveInterval: 95,
+          softDropSpeed: 0.48,
+          targetChain: 5,
+          useLookahead: true,
+          noRotation: false,
+          bgmTrack: 1,
+          desc: '素早い積みと鋭いカウンター連鎖'
+        },
+        {
+          name: 'おに大将',
+          moveInterval: 60,
+          softDropSpeed: 0.65,
+          targetChain: 6,
+          useLookahead: true,
+          noRotation: false,
+          bgmTrack: 2,
+          desc: 'W-NEXT先読みで大連鎖と相殺を極める'
+        }
+      ];
+
+      const DIR_OFFSET = [
+        { dc: 0, dr: -1 },
+        { dc: 1, dr: 0 },
+        { dc: 0, dr: 1 },
+        { dc: -1, dr: 0 }
+      ];
+
+      // ==========================================
+      // 2. Web Audio 効果音 & 4ch チップチューンBGMシーケンサ
+      // ==========================================
+      const midiToFreq = (m) => (m && m > 0 ? 440 * Math.pow(2, (m - 69) / 12) : 0);
+
+      // 3曲の16ビット風オリジナルBGMスコア (64ステップ = 16分音符×64 = 4小節ループ)
+      const BGM_TRACKS = [
+        // Track 0: 「ぺったんポップ」 (明るく軽快な138 BPM)
+        {
+          name: 'ぺったんポップ',
+          bpm: 138,
+          leadWave: 'square',
+          subWave: 'triangle',
+          // C major / A minor ポップフュージョン
+          lead: [
+            76, 0, 79, 0, 84, 0, 79, 76,  81, 0, 79, 0, 76, 0, 74, 0,
+            72, 74, 76, 0, 79, 0, 81, 0,  79, 0, 74, 0, 79, 0, 0, 0,
+            76, 0, 79, 0, 84, 0, 86, 84,  88, 0, 86, 0, 84, 0, 81, 79,
+            81, 0, 84, 0, 83, 0, 79, 74,  72, 0, 76, 79, 84, 0, 0, 0
+          ],
+          sub: [
+            64, 0, 67, 0, 72, 0, 67, 0,   69, 0, 65, 0, 69, 0, 65, 0,
+            64, 0, 67, 0, 72, 0, 67, 0,   67, 0, 62, 0, 67, 0, 71, 0,
+            64, 0, 67, 0, 72, 0, 76, 0,   69, 0, 72, 0, 69, 0, 65, 0,
+            65, 0, 69, 0, 67, 0, 62, 0,   64, 0, 67, 72, 76, 0, 0, 0
+          ],
+          bass: [
+            48, 0, 60, 48, 0, 48, 60, 0,  45, 0, 57, 45, 0, 45, 57, 0,
+            41, 0, 53, 41, 0, 41, 53, 0,  43, 0, 55, 43, 43, 45, 47, 0,
+            48, 0, 60, 48, 0, 48, 60, 0,  45, 0, 57, 45, 0, 45, 57, 0,
+            41, 0, 53, 41, 43, 0, 55, 43, 48, 0, 43, 45, 48, 0, 0, 0
+          ],
+          drum: [
+            'K', 'H', 'H', 'H', 'S', 'H', 'H', 'K', 'K', 'H', 'H', 'H', 'S', 'H', 'H', 'H',
+            'K', 'H', 'H', 'H', 'S', 'H', 'H', 'K', 'K', 'H', 'S', 'H', 'K', 'S', 'S', 'H',
+            'K', 'H', 'H', 'H', 'S', 'H', 'H', 'K', 'K', 'H', 'H', 'H', 'S', 'H', 'H', 'H',
+            'K', 'H', 'K', 'H', 'S', 'H', 'K', 'H', 'K', 'S', 'K', 'S', 'K', 'H', 'S', 'S'
+          ]
+        },
+        // Track 1: 「ライバル・ストーム」 (疾走感のあるマイナー調 148 BPM)
+        {
+          name: 'ライバル戦',
+          bpm: 148,
+          leadWave: 'sawtooth',
+          subWave: 'square',
+          // E minor 疾走系
+          lead: [
+            76, 0, 79, 76, 83, 0, 81, 79,  78, 0, 76, 74, 76, 0, 71, 0,
+            72, 0, 76, 72, 79, 0, 78, 76,  74, 0, 78, 81, 83, 0, 78, 0,
+            76, 0, 79, 76, 83, 0, 86, 83,  84, 0, 83, 81, 79, 0, 76, 0,
+            78, 0, 81, 78, 83, 0, 78, 75,  76, 0, 79, 83, 88, 0, 0, 0
+          ],
+          sub: [
+            64, 67, 71, 67, 64, 67, 71, 67, 62, 66, 69, 66, 62, 66, 69, 66,
+            60, 64, 67, 64, 60, 64, 67, 64, 59, 63, 66, 63, 59, 63, 66, 63,
+            64, 67, 71, 67, 64, 67, 71, 67, 60, 64, 69, 64, 60, 64, 69, 64,
+            59, 63, 66, 63, 59, 63, 66, 63, 64, 0, 67, 71, 76, 0, 0, 0
+          ],
+          bass: [
+            40, 52, 40, 52, 40, 52, 43, 45, 38, 50, 38, 50, 38, 50, 42, 45,
+            36, 48, 36, 48, 36, 48, 38, 40, 35, 47, 35, 47, 35, 47, 38, 39,
+            40, 52, 40, 52, 40, 52, 43, 47, 45, 57, 45, 57, 43, 55, 42, 54,
+            35, 47, 35, 47, 35, 47, 39, 42, 40, 0, 43, 47, 52, 0, 0, 0
+          ],
+          drum: [
+            'K', 'H', 'H', 'K', 'S', 'H', 'H', 'K', 'K', 'H', 'H', 'K', 'S', 'H', 'S', 'H',
+            'K', 'H', 'H', 'K', 'S', 'H', 'H', 'K', 'K', 'H', 'S', 'H', 'K', 'S', 'S', 'S',
+            'K', 'H', 'H', 'K', 'S', 'H', 'H', 'K', 'K', 'H', 'H', 'K', 'S', 'H', 'S', 'H',
+            'K', 'S', 'K', 'H', 'S', 'H', 'K', 'S', 'K', 'H', 'K', 'S', 'K', 'S', 'S', 'S'
+          ]
+        },
+        // Track 2: 「ファイナル・タワー (おに大将戦)」 (緊迫の高速ボスバトル 162 BPM)
+        {
+          name: 'おに大将戦',
+          bpm: 162,
+          leadWave: 'sawtooth',
+          subWave: 'square',
+          // D harmonic minor 高速バトル
+          lead: [
+            74, 0, 77, 81, 86, 0, 85, 86,  88, 86, 85, 81, 86, 0, 77, 0,
+            79, 0, 82, 86, 88, 0, 86, 82,  81, 0, 85, 86, 88, 0, 85, 0,
+            86, 0, 89, 86, 84, 0, 81, 84,  82, 0, 79, 82, 81, 0, 77, 81,
+            79, 77, 76, 74, 73, 76, 81, 85, 86, 0, 81, 77, 74, 0, 0, 0
+          ],
+          sub: [
+            62, 65, 69, 65, 62, 65, 69, 65, 61, 64, 69, 64, 61, 64, 69, 64,
+            62, 67, 70, 67, 62, 67, 70, 67, 61, 64, 69, 64, 61, 64, 69, 64,
+            65, 69, 74, 69, 64, 67, 72, 67, 62, 67, 70, 67, 62, 65, 69, 65,
+            58, 62, 65, 62, 61, 64, 69, 64, 62, 0, 69, 65, 62, 0, 0, 0
+          ],
+          bass: [
+            38, 50, 38, 50, 38, 50, 38, 50, 37, 49, 37, 49, 37, 49, 37, 49,
+            43, 55, 43, 55, 40, 52, 40, 52, 33, 45, 33, 45, 37, 49, 40, 45,
+            38, 50, 38, 50, 36, 48, 36, 48, 34, 46, 34, 46, 33, 45, 33, 45,
+            34, 46, 36, 48, 37, 49, 33, 45, 38, 0, 45, 41, 38, 0, 0, 0
+          ],
+          drum: [
+            'K', 'H', 'K', 'H', 'S', 'H', 'K', 'H', 'K', 'H', 'K', 'H', 'S', 'H', 'S', 'H',
+            'K', 'H', 'K', 'H', 'S', 'H', 'K', 'H', 'K', 'S', 'K', 'S', 'K', 'S', 'S', 'S',
+            'K', 'H', 'K', 'H', 'S', 'H', 'K', 'H', 'K', 'H', 'K', 'H', 'S', 'H', 'S', 'H',
+            'K', 'S', 'K', 'S', 'K', 'S', 'K', 'S', 'K', 'H', 'K', 'S', 'K', 'S', 'S', 'S'
+          ]
+        },
+        // Track 3: タイトル「おもちつき」 (のんびり和風ペンタトニック 112 BPM)
+        {
+          name: 'おもちつき',
+          bpm: 112,
+          leadWave: 'triangle',
+          subWave: 'sine',
+          lead: [
+            76, 0, 0, 79, 81, 0, 79, 0, 76, 0, 74, 0, 72, 0, 0, 0,
+            74, 0, 0, 76, 79, 0, 76, 0, 74, 0, 72, 0, 69, 0, 0, 0,
+            72, 0, 0, 74, 76, 0, 79, 0, 81, 0, 84, 0, 81, 0, 79, 0,
+            76, 0, 79, 0, 74, 0, 76, 0, 72, 0, 0, 0, 0, 0, 0, 0
+          ],
+          sub: [
+            60, 0, 67, 0, 64, 0, 67, 0, 60, 0, 67, 0, 64, 0, 67, 0,
+            57, 0, 64, 0, 60, 0, 64, 0, 57, 0, 64, 0, 60, 0, 64, 0,
+            53, 0, 60, 0, 57, 0, 60, 0, 55, 0, 62, 0, 59, 0, 62, 0,
+            60, 0, 67, 0, 55, 0, 62, 0, 60, 0, 64, 0, 67, 0, 0, 0
+          ],
+          bass: [
+            48, 0, 0, 0, 0, 0, 0, 0, 48, 0, 0, 0, 43, 0, 0, 0,
+            45, 0, 0, 0, 0, 0, 0, 0, 45, 0, 0, 0, 40, 0, 0, 0,
+            41, 0, 0, 0, 0, 0, 0, 0, 43, 0, 0, 0, 0, 0, 0, 0,
+            48, 0, 0, 0, 43, 0, 0, 0, 48, 0, 0, 0, 0, 0, 0, 0
+          ],
+          drum: [
+            'K', '-', '-', '-', 'H', '-', '-', '-', 'S', '-', '-', '-', 'H', '-', '-', 'H',
+            'K', '-', '-', '-', 'H', '-', '-', '-', 'S', '-', '-', '-', 'H', '-', '-', 'H',
+            'K', '-', '-', '-', 'H', '-', '-', '-', 'S', '-', '-', '-', 'H', '-', '-', 'H',
+            'K', '-', '-', '-', 'H', '-', 'K', '-', 'S', '-', '-', '-', '-', '-', '-', '-'
+          ]
+        }
+      ];
+
+      class SoundEngine {
+        constructor() {
+          this.enabled = true;
+          this.bgmMode = 'auto'; // 'auto', '0', '1', '2', 'off'
+          this.ctx = null;
+          this.noiseBuffer = null;
+          this.isPlayingBgm = false;
+          this.currentTrackIdx = 0;
+          this.stepIndex = 0;
+          this.nextNoteTime = 0;
+          this.tempoMultiplier = 1.0; // ピンチ時に1.18倍へ加速
+          this.schedulerId = null;
+        }
+
+        init() {
+          if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            this.ctx = new AudioCtx();
+            // ドラム用ホワイトノイズ生成
+            const bufSize = this.ctx.sampleRate * 0.25;
+            this.noiseBuffer = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
+            const data = this.noiseBuffer.getChannelData(0);
+            for (let i = 0; i < bufSize; i++) {
+              data[i] = Math.random() * 2 - 1;
+            }
+          }
+          if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume();
+          }
+        }
+
+        // BGMの再生開始・トラック切替
+        startBgm(cpuLevelIdx = 2, forceTrack = null) {
+          if (!this.enabled || this.bgmMode === 'off') {
+            this.stopBgm();
+            return;
+          }
+          this.init();
+          if (!this.ctx) return;
+
+          const desiredTrack = forceTrack !== null ? forceTrack :
+            this.bgmMode === 'auto'
+              ? CPU_PROFILES[cpuLevelIdx].bgmTrack
+              : parseInt(this.bgmMode, 10) || 0;
+
+          if (this.isPlayingBgm && this.currentTrackIdx === desiredTrack) {
+            return;
+          }
+
+          this.currentTrackIdx = desiredTrack;
+          this.stepIndex = 0;
+          this.nextNoteTime = this.ctx.currentTime + 0.05;
+          this.isPlayingBgm = true;
+
+          if (!this.schedulerId) {
+            this.schedulerId = setInterval(() => this.scheduleBgmNotes(), 25);
+          }
+          this.updateSoundBadge();
+        }
+
+        stopBgm() {
+          this.isPlayingBgm = false;
+          if (this.schedulerId) {
+            clearInterval(this.schedulerId);
+            this.schedulerId = null;
+          }
+          this.updateSoundBadge();
+        }
+
+        updateSoundBadge() {
+          const icon = document.getElementById('sound-icon');
+          if (!icon) return;
+          if (this.enabled && this.bgmMode !== 'off' && this.isPlayingBgm) {
+            icon.classList.add('bgm-playing');
+          } else {
+            icon.classList.remove('bgm-playing');
+          }
+        }
+
+        scheduleBgmNotes() {
+          if (!this.isPlayingBgm || !this.enabled || this.bgmMode === 'off' || !this.ctx) return;
+          if (this.ctx.state === 'suspended') return;
+
+          const track = BGM_TRACKS[this.currentTrackIdx] || BGM_TRACKS[0];
+          const effectiveBpm = track.bpm * this.tempoMultiplier;
+          const stepDur = 60 / effectiveBpm / 4; // 16分音符の長さ(秒)
+
+          while (this.nextNoteTime < this.ctx.currentTime + 0.11) {
+            const step = this.stepIndex % 64;
+            this.playStepAt(track, step, this.nextNoteTime, stepDur);
+            this.nextNoteTime += stepDur;
+            this.stepIndex = (this.stepIndex + 1) % 64;
+          }
+        }
+
+        playStepAt(track, step, time, stepDur) {
+          // 1. リードメロディ
+          const leadNote = track.lead[step];
+          if (leadNote > 0) {
+            // 次のステップが休符(0)なら少し伸ばす
+            const nextIsZero = track.lead[(step + 1) % 64] === 0;
+            const dur = nextIsZero ? stepDur * 1.75 : stepDur * 0.85;
+            this.scheduleOsc(midiToFreq(leadNote), time, dur, track.leadWave, 0.042);
+          }
+
+          // 2. サブ/アルペジオ
+          const subNote = track.sub[step];
+          if (subNote > 0) {
+            this.scheduleOsc(midiToFreq(subNote), time, stepDur * 0.8, track.subWave, 0.028);
+          }
+
+          // 3. ベースライン
+          const bassNote = track.bass[step];
+          if (bassNote > 0) {
+            this.scheduleOsc(midiToFreq(bassNote), time, stepDur * 0.9, 'triangle', 0.065);
+          }
+
+          // 4. ドラム (K:キック, S:スネア, H:ハイハット)
+          const drm = track.drum[step];
+          if (drm === 'K') {
+            this.scheduleKick(time);
+          } else if (drm === 'S') {
+            this.scheduleSnare(time);
+          } else if (drm === 'H') {
+            this.scheduleHiHat(time);
+          }
+        }
+
+        scheduleOsc(freq, startTime, duration, type, peakGain) {
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, startTime);
+
+          gain.gain.setValueAtTime(0.001, startTime);
+          gain.gain.linearRampToValueAtTime(peakGain, startTime + 0.008);
+          gain.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(startTime);
+          osc.stop(startTime + duration + 0.01);
+        }
+
+        scheduleKick(startTime) {
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(135, startTime);
+          osc.frequency.exponentialRampToValueAtTime(38, startTime + 0.09);
+
+          gain.gain.setValueAtTime(0.09, startTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.095);
+
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(startTime);
+          osc.stop(startTime + 0.1);
+        }
+
+        scheduleSnare(startTime) {
+          if (!this.noiseBuffer) return;
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'highpass';
+          filter.frequency.setValueAtTime(700, startTime);
+
+          const gain = this.ctx.createGain();
+          gain.gain.setValueAtTime(0.045, startTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.09);
+
+          src.connect(filter);
+          filter.connect(gain);
+          gain.connect(this.ctx.destination);
+          src.start(startTime);
+          src.stop(startTime + 0.095);
+        }
+
+        scheduleHiHat(startTime) {
+          if (!this.noiseBuffer) return;
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'highpass';
+          filter.frequency.setValueAtTime(5500, startTime);
+
+          const gain = this.ctx.createGain();
+          gain.gain.setValueAtTime(0.018, startTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.035);
+
+          src.connect(filter);
+          filter.connect(gain);
+          gain.connect(this.ctx.destination);
+          src.start(startTime);
+          src.stop(startTime + 0.04);
+        }
+
+        // 効果音メソッド群
+        tone(freq, duration, type = 'sine', gainVal = 0.08, delay = 0, slideTo = null) {
+          if (!this.enabled) return;
+          this.init();
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime + delay;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now);
+          if (slideTo) {
+            osc.frequency.exponentialRampToValueAtTime(slideTo, now + duration);
+          }
+          gain.gain.setValueAtTime(gainVal, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + duration);
+        }
+
+        move() { this.tone(330, 0.04, 'triangle', 0.055); }
+        rotate() { this.tone(480, 0.055, 'sine', 0.065, 0, 620); }
+        quickTurn() {
+          this.tone(520, 0.05, 'square', 0.065, 0, 880);
+          this.tone(880, 0.06, 'square', 0.065, 0.04, 1100);
+        }
+        land() { this.tone(180, 0.06, 'triangle', 0.075, 0, 120); }
+        chain(step) {
+          const scale = [261.6, 293.7, 329.6, 349.2, 392.0, 440.0, 493.9, 523.3, 587.3, 659.3, 698.5, 784.0];
+          const base = scale[Math.min(step - 1, scale.length - 1)];
+          this.tone(base, 0.14, 'triangle', 0.12, 0, base * 1.15);
+          this.tone(base * 1.5, 0.18, 'sine', 0.1, 0.07, base * 2.0);
+        }
+        offset() {
+          this.tone(880, 0.12, 'sawtooth', 0.085, 0, 1480);
+          this.tone(1174, 0.18, 'triangle', 0.095, 0.06, 1760);
+        }
+        allClear() {
+          const notes = [523.3, 659.3, 784.0, 1046.5];
+          notes.forEach((n, i) => this.tone(n, 0.16, 'triangle', 0.11, i * 0.07));
+        }
+        ojamaFall() {
+          this.tone(130, 0.16, 'sawtooth', 0.095, 0, 65);
+        }
+        win() {
+          this.stopBgm();
+          [523.3, 659.3, 784.0, 1046.5, 784.0, 1046.5].forEach((n, i) =>
+            this.tone(n, 0.16, 'triangle', 0.11, i * 0.09)
+          );
+        }
+        lose() {
+          this.stopBgm();
+          [392.0, 369.9, 349.2, 311.1].forEach((n, i) =>
+            this.tone(n, 0.22, 'sawtooth', 0.09, i * 0.13)
+          );
+        }
+      }
+
+      const sfx = new SoundEngine();
+
+      // ==========================================
+      // 3. 盤面シミュレーション・CPU思考ルーチン
+      // ==========================================
+      function cloneGrid(grid) {
+        return grid.map(row => row.slice());
+      }
+
+      function applyGravitySim(grid) {
+        for (let c = 0; c < COLS; c++) {
+          let writeRow = TOTAL_ROWS - 1;
+          for (let r = TOTAL_ROWS - 1; r >= 0; r--) {
+            if (grid[r][c] !== 0) {
+              if (writeRow !== r) {
+                grid[writeRow][c] = grid[r][c];
+                grid[r][c] = 0;
+              }
+              writeRow--;
+            }
+          }
+        }
+      }
+
+      function findMatchesSim(grid) {
+        const visited = Array.from({ length: TOTAL_ROWS }, () => Array(COLS).fill(false));
+        const groups = [];
+        for (let r = 1; r < TOTAL_ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            const color = grid[r][c];
+            if (color >= 1 && color <= 5 && !visited[r][c]) {
+              const q = [[r, c]];
+              visited[r][c] = true;
+              const cells = [];
+              while (q.length > 0) {
+                const [cr, cc] = q.pop();
+                cells.push([cr, cc]);
+                const neighbors = [
+                  [cr - 1, cc], [cr + 1, cc], [cr, cc - 1], [cr, cc + 1]
+                ];
+                for (const [nr, nc] of neighbors) {
+                  if (nr >= 1 && nr < TOTAL_ROWS && nc >= 0 && nc < COLS) {
+                    if (!visited[nr][nc] && grid[nr][nc] === color) {
+                      visited[nr][nc] = true;
+                      q.push([nr, nc]);
+                    }
+                  }
+                }
+              }
+              if (cells.length >= 4) {
+                groups.push({ color, cells });
+              }
+            }
+          }
+        }
+        return groups;
+      }
+
+      function simulateChains(grid) {
+        let chains = 0;
+        let totalScore = 0;
+        while (true) {
+          applyGravitySim(grid);
+          const groups = findMatchesSim(grid);
+          if (groups.length === 0) break;
+          chains++;
+
+          let cleared = 0;
+          let connBonus = 0;
+          const colorSet = new Set();
+          const toRemove = Array.from({ length: TOTAL_ROWS }, () => Array(COLS).fill(false));
+
+          for (const g of groups) {
+            colorSet.add(g.color);
+            cleared += g.cells.length;
+            connBonus += CONN_BONUS(g.cells.length);
+            for (const [r, c] of g.cells) {
+              toRemove[r][c] = true;
+              const adj = [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]];
+              for (const [nr, nc] of adj) {
+                if (nr >= 1 && nr < TOTAL_ROWS && nc >= 0 && nc < COLS && grid[nr][nc] === 6) {
+                  toRemove[nr][nc] = true;
+                }
+              }
+            }
+          }
+
+          const cBonus = CHAIN_BONUS[Math.min(chains, CHAIN_BONUS.length - 1)];
+          const colBonus = COLOR_BONUS[colorSet.size] || 0;
+          const mult = Math.max(1, Math.min(999, cBonus + connBonus + colBonus));
+          totalScore += cleared * 10 * mult;
+
+          for (let r = 1; r < TOTAL_ROWS; r++) {
+            for (let c = 0; c < COLS; c++) {
+              if (toRemove[r][c]) grid[r][c] = 0;
+            }
+          }
+        }
+        return { chains, totalScore };
+      }
+
+      function dropPairSim(sourceGrid, axisCol, dir, axisColor, subColor) {
+        const subCol = axisCol + DIR_OFFSET[dir].dc;
+        if (axisCol < 0 || axisCol >= COLS || subCol < 0 || subCol >= COLS) return null;
+
+        const minC = Math.min(2, axisCol, subCol);
+        const maxC = Math.max(2, axisCol, subCol);
+        for (let c = minC; c <= maxC; c++) {
+          if (sourceGrid[1][c] !== 0 && c !== 2) return null;
+        }
+
+        const grid = cloneGrid(sourceGrid);
+        if (dir === 2) {
+          if (grid[0][axisCol] !== 0 || grid[1][axisCol] !== 0) return null;
+          grid[0][axisCol] = axisColor;
+          grid[1][axisCol] = subColor;
+        } else if (dir === 0) {
+          if (grid[0][axisCol] !== 0 || grid[1][axisCol] !== 0) return null;
+          grid[0][axisCol] = subColor;
+          grid[1][axisCol] = axisColor;
+        } else {
+          if (grid[1][axisCol] !== 0 || grid[1][subCol] !== 0) return null;
+          grid[1][axisCol] = axisColor;
+          grid[1][subCol] = subColor;
+        }
+
+        const res = simulateChains(grid);
+        for (let c = 0; c < COLS; c++) grid[0][c] = 0;
+        if (grid[1][2] !== 0) return null;
+
+        return { grid, chains: res.chains, score: res.totalScore };
+      }
+
+      function evaluateBoardState(grid) {
+        let score = 0;
+        const heights = Array(COLS).fill(0);
+        let totalMochis = 0;
+
+        for (let c = 0; c < COLS; c++) {
+          for (let r = 1; r < TOTAL_ROWS; r++) {
+            if (grid[r][c] !== 0) {
+              heights[c] = TOTAL_ROWS - r;
+              break;
+            }
+          }
+          totalMochis += heights[c];
+        }
+
+        score -= heights[2] * 38;
+        if (heights[2] >= 9) score -= 900;
+
+        const ideal = [5, 4, 2, 2, 4, 5];
+        for (let c = 0; c < COLS; c++) {
+          score -= Math.abs(heights[c] - ideal[c]) * 7;
+          if (c < COLS - 1) {
+            const diff = Math.abs(heights[c] - heights[c + 1]);
+            if (diff >= 4) score -= diff * 22;
+          }
+        }
+
+        const visited = Array.from({ length: TOTAL_ROWS }, () => Array(COLS).fill(false));
+        const triggerCandidates = [];
+
+        for (let r = 1; r < TOTAL_ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            const color = grid[r][c];
+            if (color >= 1 && color <= 5 && !visited[r][c]) {
+              const q = [[r, c]];
+              visited[r][c] = true;
+              let size = 0;
+              const openCols = new Set();
+
+              while (q.length > 0) {
+                const [cr, cc] = q.pop();
+                size++;
+                const adj = [[cr - 1, cc], [cr + 1, cc], [cr, cc - 1], [cr, cc + 1]];
+                for (const [nr, nc] of adj) {
+                  if (nr >= 1 && nr < TOTAL_ROWS && nc >= 0 && nc < COLS) {
+                    if (grid[nr][nc] === color && !visited[nr][nc]) {
+                      visited[nr][nc] = true;
+                      q.push([nr, nc]);
+                    } else if (grid[nr][nc] === 0) {
+                      openCols.add(nc);
+                    }
+                  }
+                }
+              }
+
+              if (size === 2) {
+                score += 42 + (openCols.size > 0 ? 25 : -15);
+              } else if (size === 3) {
+                score += 135 + (openCols.size > 0 ? 75 : -45);
+                for (const oc of openCols) {
+                  triggerCandidates.push({ col: oc, color });
+                }
+              }
+            }
+          }
+        }
+
+        let maxPotentialChains = 0;
+        const tested = new Set();
+        for (const cand of triggerCandidates) {
+          const key = `${cand.col}_${cand.color}`;
+          if (tested.has(key)) continue;
+          tested.add(key);
+          if (grid[1][cand.col] !== 0) continue;
+          const testGrid = cloneGrid(grid);
+          testGrid[1][cand.col] = cand.color;
+          const sim = simulateChains(testGrid);
+          if (sim.chains > maxPotentialChains) {
+            maxPotentialChains = sim.chains;
+          }
+        }
+        score += maxPotentialChains * 280;
+
+        return { score, maxPotentialChains, totalMochis };
+      }
+
+      function computeBestCpuMove(cpuBoard, humanBoard, currentPair, nextPair, profile) {
+        let bestMove = { col: 2, dir: 0 };
+        let bestValue = -Infinity;
+        let chosenInfo = '思考中...';
+
+        const underAttack = cpuBoard.pendingOjama >= 4;
+        const dangerHeight = cpuBoard.countMochis() >= 44;
+        const dirs = profile.noRotation ? [0] : [0, 1, 2, 3];
+
+        for (let col = 0; col < COLS; col++) {
+          for (const dir of dirs) {
+            const sim1 = dropPairSim(cpuBoard.grid, col, dir, currentPair.axis, currentPair.sub);
+            if (!sim1) continue;
+
+            let moveValue = 0;
+            const eval1 = evaluateBoardState(sim1.grid);
+
+            if (sim1.chains > 0) {
+              if (underAttack || dangerHeight) {
+                moveValue += sim1.chains * 1600 + sim1.score * 0.6 + eval1.score;
+              } else if (sim1.chains >= profile.targetChain) {
+                moveValue += sim1.chains * 2200 + sim1.score * 0.5 + eval1.score;
+              } else if (sim1.chains >= 2 && humanBoard.countMochis() >= 48) {
+                moveValue += sim1.chains * 1100 + eval1.score;
+              } else {
+                const penalty = profile.targetChain >= 4 ? 720 : 220;
+                moveValue += eval1.score - penalty + sim1.chains * 90;
+              }
+            } else {
+              moveValue += eval1.score;
+            }
+
+            if (profile.useLookahead && nextPair && sim1.chains === 0 && !underAttack) {
+              let bestNextVal = -Infinity;
+              for (let c2 = 0; c2 < COLS; c2++) {
+                for (let d2 = 0; d2 < 4; d2++) {
+                  const sim2 = dropPairSim(sim1.grid, c2, d2, nextPair.axis, nextPair.sub);
+                  if (!sim2) continue;
+                  const eval2 = evaluateBoardState(sim2.grid);
+                  let v2 = eval2.score;
+                  if (sim2.chains >= profile.targetChain) {
+                    v2 += sim2.chains * 2100 + sim2.score * 0.4;
+                  } else if (sim2.chains > 0) {
+                    v2 -= 450;
+                  }
+                  if (v2 > bestNextVal) bestNextVal = v2;
+                }
+              }
+              if (bestNextVal > -Infinity) {
+                moveValue = moveValue * 0.35 + bestNextVal * 0.65;
+              }
+            }
+
+            moveValue += (Math.random() - 0.5) * 18;
+
+            if (moveValue > bestValue) {
+              bestValue = moveValue;
+              bestMove = { col, dir };
+              if (sim1.chains > 0) {
+                chosenInfo = underAttack
+                  ? `相殺狙い (${sim1.chains}連鎖!)`
+                  : `${sim1.chains}連鎖発火！`;
+              } else if (eval1.maxPotentialChains >= 2) {
+                chosenInfo = `${eval1.maxPotentialChains}連鎖構築中`;
+              } else {
+                chosenInfo = '連鎖土台を構築中';
+              }
+            }
+          }
+        }
+
+        return { ...bestMove, info: chosenInfo };
+      }
+
+      // ==========================================
+      // 4. プレイヤー盤面クラス (1P / CPU 共通エンジン)
+      // ==========================================
+      // ==========================================
+      // 3.5 もちアート（スプライト描画・高解像度対応）
+      // ==========================================
+      const DPR = Math.min(3, (window.devicePixelRatio || 1) * 1.25);
+
+      function setupHiDPI(canvas) {
+        const w = canvas.width;
+        const h = canvas.height;
+        canvas.style.width = w + 'px';
+        canvas.style.height = h + 'px';
+        canvas.width = Math.round(w * DPR);
+        canvas.height = Math.round(h * DPR);
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+        return ctx;
+      }
+
+      // 味ごとの配色（上面ハイライト / 本体 / 底の影 / 輪郭）
+      const MOCHI_STYLE = {
+        1: { top: '#ffe0e7', mid: '#f4728f', bot: '#c03a5c', edge: '#7d1a36', deco: 'ichigo' },
+        2: { top: '#dcf2c8', mid: '#6db35a', bot: '#3d7a33', edge: '#244a1d', deco: 'yomogi' },
+        3: { top: '#dcf3ff', mid: '#4aa6e6', bot: '#1f6cab', edge: '#113f6b', deco: 'soda' },
+        4: { top: '#fff4c9', mid: '#eebf45', bot: '#b9851b', edge: '#6e4b08', deco: 'kinako' },
+        5: { top: '#efdcfc', mid: '#9a6bcf', bot: '#5e3a90', edge: '#371f5c', deco: 'anko' },
+        6: { top: '#ece7e1', mid: '#a49c93', bot: '#6c645c', edge: '#3f3a35', deco: 'stone' }
+      };
+
+      function hexA(hex, a) {
+        const n = parseInt(hex.slice(1), 16);
+        return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+      }
+
+      function seededRandom(seed) {
+        let x = (seed * 2654435761) >>> 0 || 1;
+        return () => {
+          x ^= x << 13; x >>>= 0;
+          x ^= x >>> 17;
+          x ^= x << 5; x >>>= 0;
+          return x / 4294967296;
+        };
+      }
+
+      function roundedPath(g, x, y, w, h, rTL, rTR, rBR, rBL) {
+        g.beginPath();
+        g.moveTo(x + rTL, y);
+        g.arcTo(x + w, y, x + w, y + h, rTR);
+        g.arcTo(x + w, y + h, x, y + h, rBR);
+        g.arcTo(x, y + h, x, y, rBL);
+        g.arcTo(x, y, x + w, y, rTL);
+        g.closePath();
+      }
+
+      const SPRITE_MARGIN = 2;
+      const spriteCache = new Map();
+
+      function buildMochiSprite(color, mask, S, face) {
+        const st = MOCHI_STYLE[color];
+        const m = SPRITE_MARGIN;
+        const full = S + m * 2;
+        const cv = document.createElement('canvas');
+        cv.width = Math.ceil(full * DPR);
+        cv.height = Math.ceil(full * DPR);
+        const g = cv.getContext('2d');
+        g.setTransform(DPR, 0, 0, DPR, 0, 0);
+        g.translate(m, m);
+
+        const up = !!(mask & 1), rt = !!(mask & 2), dn = !!(mask & 4), lf = !!(mask & 8);
+        const pad = S * 0.05;
+        const x0 = lf ? 0 : pad;
+        const y0 = up ? 0 : pad + S * 0.03;
+        const x1 = rt ? S : S - pad;
+        const y1 = dn ? S : S - pad * 0.5;
+        const RT = S * 0.45; // 上側はふっくら丸く
+        const RB = S * 0.28; // 下側は座りよく平たく
+        const rTL = up || lf ? 0 : RT;
+        const rTR = up || rt ? 0 : RT;
+        const rBR = dn || rt ? 0 : RB;
+        const rBL = dn || lf ? 0 : RB;
+
+        // 外周の輪郭（つながっている辺には描かない）
+        g.fillStyle = face === 'flash' ? '#fff7d6' : st.edge;
+        roundedPath(g, x0, y0, x1 - x0, y1 - y0, rTL, rTR, rBR, rBL);
+        g.fill();
+
+        const bw = 1.1;
+        const ix0 = lf ? x0 : x0 + bw;
+        const iy0 = up ? y0 : y0 + bw;
+        const ix1 = rt ? x1 : x1 - bw;
+        const iy1 = dn ? y1 : y1 - bw;
+        const shrink = (r) => (r > 0 ? Math.max(0, r - bw) : 0);
+        roundedPath(g, ix0, iy0, ix1 - ix0, iy1 - iy0, shrink(rTL), shrink(rTR), shrink(rBR), shrink(rBL));
+
+        if (face === 'flash') {
+          g.fillStyle = '#ffffff';
+          g.fill();
+          return cv;
+        }
+
+        g.save();
+        g.clip();
+
+        // 本体
+        g.fillStyle = st.mid;
+        g.fillRect(0, 0, S, S);
+
+        // 上面のやわらかいハイライト
+        if (!up) {
+          const gr = g.createLinearGradient(0, iy0, 0, iy0 + S * 0.55);
+          gr.addColorStop(0, hexA(st.top, 0.95));
+          gr.addColorStop(1, hexA(st.top, 0));
+          g.fillStyle = gr;
+          g.fillRect(0, 0, S, S);
+        }
+        // 底の影
+        if (!dn) {
+          const gr = g.createLinearGradient(0, iy1 - S * 0.4, 0, iy1);
+          gr.addColorStop(0, hexA(st.bot, 0));
+          gr.addColorStop(1, hexA(st.bot, 0.95));
+          g.fillStyle = gr;
+          g.fillRect(0, 0, S, S);
+        }
+        // 側面の陰影
+        if (!lf) {
+          const gr = g.createLinearGradient(ix0, 0, ix0 + S * 0.22, 0);
+          gr.addColorStop(0, hexA(st.bot, 0.45));
+          gr.addColorStop(1, hexA(st.bot, 0));
+          g.fillStyle = gr;
+          g.fillRect(0, 0, S, S);
+        }
+        if (!rt) {
+          const gr = g.createLinearGradient(ix1, 0, ix1 - S * 0.22, 0);
+          gr.addColorStop(0, hexA(st.bot, 0.5));
+          gr.addColorStop(1, hexA(st.bot, 0));
+          g.fillStyle = gr;
+          g.fillRect(0, 0, S, S);
+        }
+
+        // 味ごとの表面ディテール
+        const rnd = seededRandom(color * 97 + mask * 13 + 7);
+        const dots = (n, rMin, rMax, fill) => {
+          g.fillStyle = fill;
+          for (let i = 0; i < n; i++) {
+            const px = S * (0.12 + rnd() * 0.76);
+            const py = S * (0.18 + rnd() * 0.7);
+            const pr = rMin + rnd() * (rMax - rMin);
+            g.beginPath();
+            g.arc(px, py, pr, 0, Math.PI * 2);
+            g.fill();
+          }
+        };
+        if (st.deco === 'ichigo') {
+          dots(6, S * 0.012, S * 0.022, 'rgba(255,255,255,0.55)'); // 打ち粉
+          dots(4, S * 0.014, S * 0.02, 'rgba(150,20,50,0.35)');
+        } else if (st.deco === 'yomogi') {
+          g.strokeStyle = 'rgba(30,70,25,0.45)';
+          g.lineWidth = S * 0.025;
+          g.lineCap = 'round';
+          for (let i = 0; i < 8; i++) {
+            const px = S * (0.15 + rnd() * 0.7);
+            const py = S * (0.2 + rnd() * 0.65);
+            const a = rnd() * Math.PI;
+            const l = S * (0.03 + rnd() * 0.04);
+            g.beginPath();
+            g.moveTo(px - Math.cos(a) * l, py - Math.sin(a) * l);
+            g.lineTo(px + Math.cos(a) * l, py + Math.sin(a) * l);
+            g.stroke();
+          }
+          dots(4, S * 0.012, S * 0.02, 'rgba(255,255,255,0.4)');
+        } else if (st.deco === 'soda') {
+          g.strokeStyle = 'rgba(255,255,255,0.55)';
+          g.lineWidth = S * 0.022;
+          for (let i = 0; i < 3; i++) {
+            const px = S * (0.2 + rnd() * 0.6);
+            const py = S * (0.3 + rnd() * 0.55);
+            g.beginPath();
+            g.arc(px, py, S * (0.025 + rnd() * 0.03), 0, Math.PI * 2);
+            g.stroke();
+          }
+        } else if (st.deco === 'kinako') {
+          dots(16, S * 0.01, S * 0.02, 'rgba(140,90,10,0.4)');
+          dots(8, S * 0.01, S * 0.018, 'rgba(255,250,225,0.65)');
+        } else if (st.deco === 'anko') {
+          g.fillStyle = 'rgba(45,20,70,0.5)';
+          for (let i = 0; i < 5; i++) {
+            const px = S * (0.15 + rnd() * 0.7);
+            const py = S * (0.25 + rnd() * 0.6);
+            g.beginPath();
+            g.ellipse(px, py, S * 0.03, S * 0.02, rnd() * Math.PI, 0, Math.PI * 2);
+            g.fill();
+          }
+          dots(4, S * 0.012, S * 0.02, 'rgba(255,255,255,0.35)');
+        } else if (st.deco === 'stone') {
+          g.strokeStyle = 'rgba(55,48,42,0.6)';
+          g.lineWidth = S * 0.03;
+          g.lineCap = 'round';
+          g.beginPath();
+          g.moveTo(S * 0.62, S * 0.16);
+          g.lineTo(S * 0.55, S * 0.32);
+          g.lineTo(S * 0.66, S * 0.42);
+          g.moveTo(S * 0.55, S * 0.32);
+          g.lineTo(S * 0.44, S * 0.38);
+          g.stroke();
+          dots(5, S * 0.02, S * 0.04, 'rgba(60,50,45,0.35)');
+        }
+
+        // ツヤ
+        if (!up && !lf && st.deco !== 'stone') {
+          g.fillStyle = 'rgba(255,255,255,0.75)';
+          g.beginPath();
+          g.ellipse(ix0 + S * 0.27, iy0 + S * 0.17, S * 0.13, S * 0.06, -0.45, 0, Math.PI * 2);
+          g.fill();
+          g.beginPath();
+          g.arc(ix0 + S * 0.44, iy0 + S * 0.12, S * 0.025, 0, Math.PI * 2);
+          g.fill();
+        }
+        g.restore();
+
+        // 顔
+        drawMochiFace(g, S / 2, S * 0.58, S, color, face);
+        return cv;
+      }
+
+      function drawMochiFace(g, cx, cy, S, color, face) {
+        const ink = color === 5 ? '#1c0f2b' : '#3a2320';
+        const ex = S * 0.13;
+        g.save();
+        g.lineCap = 'round';
+        g.lineJoin = 'round';
+        if (color === 6) {
+          // おじゃまもち：眠そうな顔
+          g.strokeStyle = 'rgba(40,34,30,0.75)';
+          g.lineWidth = S * 0.04;
+          g.beginPath();
+          g.moveTo(cx - ex - S * 0.05, cy - S * 0.02);
+          g.lineTo(cx - ex + S * 0.05, cy - S * 0.02);
+          g.moveTo(cx + ex - S * 0.05, cy - S * 0.02);
+          g.lineTo(cx + ex + S * 0.05, cy - S * 0.02);
+          g.stroke();
+          g.restore();
+          return;
+        }
+        // ほっぺ
+        g.fillStyle = 'rgba(255,110,130,0.42)';
+        g.beginPath();
+        g.ellipse(cx - S * 0.25, cy + S * 0.08, S * 0.075, S * 0.045, 0, 0, Math.PI * 2);
+        g.ellipse(cx + S * 0.25, cy + S * 0.08, S * 0.075, S * 0.045, 0, 0, Math.PI * 2);
+        g.fill();
+
+        g.fillStyle = ink;
+        g.strokeStyle = ink;
+        g.lineWidth = Math.max(1, S * 0.042);
+        if (face === 'happy') {
+          // にっこり ^ ^
+          g.beginPath();
+          g.arc(cx - ex, cy + S * 0.01, S * 0.055, Math.PI * 1.1, Math.PI * 1.9);
+          g.moveTo(cx + ex + S * 0.055 * Math.cos(Math.PI * 1.1), cy + S * 0.01 + S * 0.055 * Math.sin(Math.PI * 1.1));
+          g.arc(cx + ex, cy + S * 0.01, S * 0.055, Math.PI * 1.1, Math.PI * 1.9);
+          g.stroke();
+          g.beginPath();
+          g.ellipse(cx, cy + S * 0.1, S * 0.05, S * 0.04, 0, 0, Math.PI);
+          g.fill();
+        } else {
+          // 目
+          g.beginPath();
+          g.ellipse(cx - ex, cy, S * 0.04, S * 0.062, 0, 0, Math.PI * 2);
+          g.ellipse(cx + ex, cy, S * 0.04, S * 0.062, 0, 0, Math.PI * 2);
+          g.fill();
+          g.fillStyle = 'rgba(255,255,255,0.9)';
+          g.beginPath();
+          g.arc(cx - ex + S * 0.012, cy - S * 0.022, S * 0.014, 0, Math.PI * 2);
+          g.arc(cx + ex + S * 0.012, cy - S * 0.022, S * 0.014, 0, Math.PI * 2);
+          g.fill();
+          if (face === 'worried') {
+            // 困り眉と波口
+            g.lineWidth = Math.max(1, S * 0.032);
+            g.beginPath();
+            g.moveTo(cx - ex - S * 0.06, cy - S * 0.1);
+            g.lineTo(cx - ex + S * 0.04, cy - S * 0.13);
+            g.moveTo(cx + ex + S * 0.06, cy - S * 0.1);
+            g.lineTo(cx + ex - S * 0.04, cy - S * 0.13);
+            g.moveTo(cx - S * 0.05, cy + S * 0.11);
+            g.quadraticCurveTo(cx - S * 0.025, cy + S * 0.08, cx, cy + S * 0.11);
+            g.quadraticCurveTo(cx + S * 0.025, cy + S * 0.14, cx + S * 0.05, cy + S * 0.11);
+            g.stroke();
+          } else {
+            // ω口
+            g.lineWidth = Math.max(1, S * 0.032);
+            g.beginPath();
+            g.arc(cx - S * 0.028, cy + S * 0.085, S * 0.028, 0.15 * Math.PI, 0.95 * Math.PI);
+            g.moveTo(cx + S * 0.056, cy + S * 0.09);
+            g.arc(cx + S * 0.028, cy + S * 0.085, S * 0.028, 0.05 * Math.PI, 0.85 * Math.PI);
+            g.stroke();
+          }
+        }
+        g.restore();
+      }
+
+      let boardBgCanvas = null;
+      const MochiArt = {
+        draw(ctx, cx, cy, size, color, mask = 0, face = 'normal', opts = {}) {
+          if (!MOCHI_STYLE[color]) return;
+          const key = `${color}_${mask}_${size}_${face}`;
+          let spr = spriteCache.get(key);
+          if (!spr) {
+            spr = buildMochiSprite(color, mask, size, face);
+            spriteCache.set(key, spr);
+          }
+          const m = SPRITE_MARGIN;
+          const full = size + m * 2;
+          const sq = opts.squish || 0;
+          if (sq > 0) {
+            // 着地のぷにっと感（つぶれる→伸びる→戻る）
+            const e = Math.cos((1 - sq) * Math.PI * 2.2) * sq;
+            const sx = 1 + 0.14 * e;
+            const sy = 1 - 0.16 * e;
+            const bottom = cy + size / 2 + m;
+            ctx.drawImage(spr, cx - (full * sx) / 2, bottom - full * sy, full * sx, full * sy);
+          } else {
+            ctx.drawImage(spr, cx - size / 2 - m, cy - size / 2 - m, full, full);
+          }
+        },
+        // 盤面背景（藍色＋青海波）
+        boardBg() {
+          if (boardBgCanvas) return boardBgCanvas;
+          const W = COLS * CELL;
+          const H = VISIBLE_ROWS * CELL;
+          const cv = document.createElement('canvas');
+          cv.width = Math.round(W * DPR);
+          cv.height = Math.round(H * DPR);
+          const g = cv.getContext('2d');
+          g.setTransform(DPR, 0, 0, DPR, 0, 0);
+          const bg = g.createLinearGradient(0, 0, 0, H);
+          bg.addColorStop(0, '#1e2b40');
+          bg.addColorStop(1, '#121a28');
+          g.fillStyle = bg;
+          g.fillRect(0, 0, W, H);
+          const R = 14;
+          for (let row = -1; row * (R / 2) < H + R; row++) {
+            const y = row * (R / 2);
+            const offset = row % 2 === 0 ? 0 : R;
+            for (let x = -R * 2 + offset; x < W + R * 2; x += R * 2) {
+              g.fillStyle = bg;
+              g.beginPath();
+              g.arc(x, y + R, R, Math.PI, Math.PI * 2);
+              g.fill();
+              g.strokeStyle = 'rgba(160, 190, 230, 0.07)';
+              g.lineWidth = 1;
+              for (const rr of [R - 1, R * 0.68, R * 0.36]) {
+                g.beginPath();
+                g.arc(x, y + R, rr, Math.PI, Math.PI * 2);
+                g.stroke();
+              }
+            }
+          }
+          // 下からのほのかな灯り
+          const glow = g.createLinearGradient(0, H * 0.6, 0, H);
+          glow.addColorStop(0, 'rgba(255, 170, 120, 0)');
+          glow.addColorStop(1, 'rgba(255, 170, 120, 0.08)');
+          g.fillStyle = glow;
+          g.fillRect(0, 0, W, H);
+          boardBgCanvas = cv;
+          return cv;
+        }
+      };
+
+      class MochiBoard {
+        constructor(id, isCpu, canvas, ojamaCanvas, nextCanvas, scoreEl, ojamaTextEl, overlayEl) {
+          this.id = id;
+          this.isCpu = isCpu;
+          this.canvas = canvas;
+          this.ctx = setupHiDPI(canvas);
+          this.ojamaCanvas = ojamaCanvas;
+          this.ojamaCtx = setupHiDPI(ojamaCanvas);
+          this.nextCanvas = nextCanvas;
+          this.nextCtx = setupHiDPI(nextCanvas);
+          this.scoreEl = scoreEl;
+          this.ojamaTextEl = ojamaTextEl;
+          this.overlayEl = overlayEl;
+          this.reset();
+        }
+
+        reset() {
+          this.grid = Array.from({ length: TOTAL_ROWS }, () => Array(COLS).fill(0));
+          this.tsumoIndex = 0;
+          this.score = 0;
+          this.leftoverScore = 0;
+          this.pendingOjama = 0;
+          this.allClearBonus = false;
+          this.chainCount = 0;
+          this.state = 'IDLE';
+          this.stateTimer = 0;
+          this.active = null;
+          this.poppingCells = [];
+          this.particles = [];
+          this.squish = {};
+          this.shakeTimer = 0;
+          this.lastRotBlockTime = 0;
+          this.cpuPlan = null;
+          this.cpuMoveTimer = 0;
+          this.updateScoreUI();
+          this.updateOjamaUI();
+          this.overlayEl.innerHTML = '';
+        }
+
+        countMochis() {
+          let cnt = 0;
+          for (let r = 1; r < TOTAL_ROWS; r++) {
+            for (let c = 0; c < COLS; c++) {
+              if (this.grid[r][c] !== 0) cnt++;
+            }
+          }
+          return cnt;
+        }
+
+        isInPinch() {
+          // 窒息列(c=2)が上から4段目以内、または総もち数が46個以上でピンチ判定
+          return this.grid[4][2] !== 0 || this.countMochis() >= 46;
+        }
+
+        showBanner(title, subtitle = '', colorClass = 'text-yellow-300') {
+          this.overlayEl.innerHTML = `
+            <div class="chain-banner bg-black/75 border border-white/25 rounded-lg px-3 py-1.5 shadow-lg">
+              <div class="text-sm font-extrabold ${colorClass} drop-shadow">${title}</div>
+              ${subtitle ? `<div class="text-xs text-white font-semibold">${subtitle}</div>` : ''}
+            </div>
+          `;
+        }
+
+        spawnNext(sharedQueue) {
+          if (this.grid[1][2] !== 0) {
+            this.state = 'OVER';
+            return false;
+          }
+
+          const pair = sharedQueue.get(this.tsumoIndex++);
+          const nextPair = sharedQueue.get(this.tsumoIndex);
+          this.active = {
+            c: 2,
+            r: 1.0,
+            dir: 0,
+            axisColor: pair.axis,
+            subColor: pair.sub,
+            lockTimer: 0,
+            lockResets: 0,
+            softDrop: false
+          };
+          this.chainCount = 0;
+          this.state = 'FALLING';
+          this.renderNext(sharedQueue.get(this.tsumoIndex), sharedQueue.get(this.tsumoIndex + 1));
+
+          if (this.isCpu && this.opponent) {
+            const profile = CPU_PROFILES[currentCpuIdx];
+            this.cpuPlan = computeBestCpuMove(this, this.opponent, pair, nextPair, profile);
+            this.cpuMoveTimer = 0;
+            const thoughtEl = document.getElementById('cpu-thought');
+            if (thoughtEl) thoughtEl.textContent = `${profile.name}: ${this.cpuPlan.info}`;
+          }
+          return true;
+        }
+
+        canOccupy(c, r) {
+          const ir = Math.floor(r);
+          if (c < 0 || c >= COLS || ir >= TOTAL_ROWS) return false;
+          if (ir < 0) return true;
+          return this.grid[ir][c] === 0;
+        }
+
+        canPlacePair(c, r, dir) {
+          const subC = c + DIR_OFFSET[dir].dc;
+          const subR = r + DIR_OFFSET[dir].dr;
+          return (
+            this.canOccupy(c, Math.ceil(r - 0.01)) &&
+            this.canOccupy(c, Math.floor(r)) &&
+            this.canOccupy(subC, Math.ceil(subR - 0.01)) &&
+            this.canOccupy(subC, Math.floor(subR))
+          );
+        }
+
+        moveHorizontal(dc) {
+          if (this.state !== 'FALLING' || !this.active) return false;
+          const nc = this.active.c + dc;
+          if (this.canPlacePair(nc, this.active.r, this.active.dir)) {
+            this.active.c = nc;
+            if (this.active.lockTimer > 0 && this.active.lockResets < 8) {
+              this.active.lockTimer = 0;
+              this.active.lockResets++;
+            }
+            if (!this.isCpu) sfx.move();
+            return true;
+          }
+          return false;
+        }
+
+        rotate(deltaDir) {
+          if (this.state !== 'FALLING' || !this.active) return false;
+          const oldDir = this.active.dir;
+          const newDir = (oldDir + deltaDir + 4) % 4;
+          const c = this.active.c;
+          const r = this.active.r;
+
+          if (this.canPlacePair(c, r, newDir)) {
+            this.active.dir = newDir;
+            this.resetLockOnAction();
+            if (!this.isCpu) sfx.rotate();
+            return true;
+          }
+
+          if (newDir === 1 || newDir === 3) {
+            const kickC = c - DIR_OFFSET[newDir].dc;
+            if (this.canPlacePair(kickC, r, newDir)) {
+              this.active.c = kickC;
+              this.active.dir = newDir;
+              this.resetLockOnAction();
+              if (!this.isCpu) sfx.rotate();
+              return true;
+            }
+
+            // クイックターン
+            const now = performance.now();
+            if (now - this.lastRotBlockTime < 420) {
+              const flipDir = (oldDir + 2) % 4;
+              if (this.canPlacePair(c, r, flipDir)) {
+                this.active.dir = flipDir;
+                this.lastRotBlockTime = 0;
+                this.resetLockOnAction();
+                if (!this.isCpu) sfx.quickTurn();
+                this.showBanner('クイックターン！', '', 'text-cyan-300');
+                return true;
+              } else if (flipDir === 2 && this.canPlacePair(c, r - 1, flipDir)) {
+                this.active.r = Math.max(0, r - 1);
+                this.active.dir = flipDir;
+                this.lastRotBlockTime = 0;
+                this.resetLockOnAction();
+                if (!this.isCpu) sfx.quickTurn();
+                this.showBanner('クイックターン！', '', 'text-cyan-300');
+                return true;
+              }
+            }
+            this.lastRotBlockTime = now;
+          }
+
+          // 床蹴り
+          if (newDir === 2 && this.canPlacePair(c, r - 1, newDir)) {
+            this.active.r = Math.max(0, Math.floor(r) - 1);
+            this.active.dir = newDir;
+            this.resetLockOnAction();
+            if (!this.isCpu) sfx.rotate();
+            return true;
+          }
+
+          return false;
+        }
+
+        resetLockOnAction() {
+          if (this.active && this.active.lockTimer > 0 && this.active.lockResets < 8) {
+            this.active.lockTimer = 0;
+            this.active.lockResets++;
+          }
+        }
+
+        hardDrop() {
+          if (this.state !== 'FALLING' || !this.active) return;
+          let dropped = 0;
+          while (this.canPlacePair(this.active.c, Math.floor(this.active.r) + 1, this.active.dir)) {
+            this.active.r = Math.floor(this.active.r) + 1;
+            dropped++;
+          }
+          this.score += dropped * 2;
+          this.updateScoreUI();
+          this.lockActivePiece();
+        }
+
+        lockActivePiece() {
+          if (!this.active) return;
+          const ar = Math.round(this.active.r);
+          const ac = this.active.c;
+          const sr = ar + DIR_OFFSET[this.active.dir].dr;
+          const sc = ac + DIR_OFFSET[this.active.dir].dc;
+
+          if (ar >= 0 && ar < TOTAL_ROWS) this.grid[ar][ac] = this.active.axisColor;
+          if (sr >= 0 && sr < TOTAL_ROWS) this.grid[sr][sc] = this.active.subColor;
+
+          // 着地位置を確定させて、ぷにっとアニメーションを付ける
+          applyGravitySim(this.grid);
+          const markTop = (col, n) => {
+            let k = 0;
+            for (let r = 0; r < TOTAL_ROWS && k < n; r++) {
+              if (this.grid[r][col] !== 0) {
+                this.squish[`${r}_${col}`] = 1;
+                k++;
+              }
+            }
+          };
+          if (ac === sc) markTop(ac, 2);
+          else {
+            markTop(ac, 1);
+            markTop(sc, 1);
+          }
+
+          this.active = null;
+          if (!this.isCpu) sfx.land();
+          this.state = 'SETTLING';
+          this.stateTimer = 95;
+        }
+
+        update(dt, sharedQueue, currentOjamaRate) {
+          if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+          this.updateParticles(dt);
+          for (const k in this.squish) {
+            this.squish[k] -= dt / 240;
+            if (this.squish[k] <= 0) delete this.squish[k];
+          }
+
+          if (this.state === 'SPAWN') {
+            this.spawnNext(sharedQueue);
+            return;
+          }
+
+          if (this.state === 'FALLING' && this.active) {
+            if (this.isCpu && this.cpuPlan) {
+              const profile = CPU_PROFILES[currentCpuIdx];
+              this.cpuMoveTimer += dt;
+              if (this.cpuMoveTimer >= profile.moveInterval) {
+                this.cpuMoveTimer = 0;
+                if (this.active.dir !== this.cpuPlan.dir) {
+                  const diff = (this.cpuPlan.dir - this.active.dir + 4) % 4;
+                  this.rotate(diff === 3 ? -1 : 1);
+                } else if (this.active.c < this.cpuPlan.col) {
+                  if (!this.moveHorizontal(1)) this.cpuPlan.col = this.active.c;
+                } else if (this.active.c > this.cpuPlan.col) {
+                  if (!this.moveHorizontal(-1)) this.cpuPlan.col = this.active.c;
+                } else {
+                  this.active.softDrop = true;
+                }
+              }
+            }
+
+            const baseSpeed = 0.0022;
+            const dropSpeed = this.active.softDrop
+              ? (this.isCpu ? CPU_PROFILES[currentCpuIdx].softDropSpeed * 0.04 : 0.024)
+              : baseSpeed;
+
+            const nextR = this.active.r + dropSpeed * dt;
+            if (this.canPlacePair(this.active.c, nextR, this.active.dir)) {
+              this.active.r = nextR;
+              if (this.active.softDrop && !this.isCpu) {
+                this.score += 1;
+                this.updateScoreUI();
+              }
+            } else {
+              this.active.r = Math.floor(this.active.r);
+              this.active.lockTimer += dt;
+              const lockLimit = this.active.softDrop ? 90 : 380;
+              if (this.active.lockTimer >= lockLimit) {
+                this.lockActivePiece();
+              }
+            }
+            return;
+          }
+
+          if (this.state === 'SETTLING') {
+            this.stateTimer -= dt;
+            if (this.stateTimer <= 0) {
+              applyGravitySim(this.grid);
+              const groups = findMatchesSim(this.grid);
+              if (groups.length > 0) {
+                this.triggerChainStep(groups, currentOjamaRate);
+              } else {
+                if (this.chainCount > 0 && this.countMochis() === 0) {
+                  this.allClearBonus = true;
+                  sfx.allClear();
+                  this.showBanner('全消し！ ALL CLEAR!', '次回連鎖におじゃま+30個ボーナス', 'text-amber-300');
+                }
+                if (this.pendingOjama > 0) {
+                  this.dropPendingOjama();
+                } else {
+                  this.state = 'SPAWN';
+                }
+              }
+            }
+            return;
+          }
+
+          if (this.state === 'POPPING') {
+            this.stateTimer -= dt;
+            if (this.stateTimer <= 0) {
+              for (const cell of this.poppingCells) {
+                this.grid[cell.r][cell.c] = 0;
+              }
+              this.poppingCells = [];
+              this.state = 'SETTLING';
+              this.stateTimer = 130;
+            }
+            return;
+          }
+
+          if (this.state === 'OJAMA_FALL') {
+            this.stateTimer -= dt;
+            if (this.stateTimer <= 0) {
+              this.shakeTimer = 180;
+              sfx.ojamaFall();
+              this.state = 'SPAWN';
+            }
+            return;
+          }
+        }
+
+        triggerChainStep(groups, currentOjamaRate) {
+          this.chainCount++;
+          sfx.chain(this.chainCount);
+
+          let clearedColored = 0;
+          let connBonus = 0;
+          const colorSet = new Set();
+          const removeMap = Array.from({ length: TOTAL_ROWS }, () => Array(COLS).fill(false));
+          this.poppingCells = [];
+
+          for (const g of groups) {
+            colorSet.add(g.color);
+            clearedColored += g.cells.length;
+            connBonus += CONN_BONUS(g.cells.length);
+            for (const [r, c] of g.cells) {
+              if (!removeMap[r][c]) {
+                removeMap[r][c] = true;
+                this.poppingCells.push({ r, c, color: g.color });
+                this.spawnPopParticles(c, r, g.color);
+              }
+              const adj = [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]];
+              for (const [nr, nc] of adj) {
+                if (nr >= 1 && nr < TOTAL_ROWS && nc >= 0 && nc < COLS && this.grid[nr][nc] === 6) {
+                  if (!removeMap[nr][nc]) {
+                    removeMap[nr][nc] = true;
+                    this.poppingCells.push({ r: nr, c: nc, color: 6 });
+                    this.spawnPopParticles(nc, nr, 6);
+                  }
+                }
+              }
+            }
+          }
+
+          const cBonus = CHAIN_BONUS[Math.min(this.chainCount, CHAIN_BONUS.length - 1)];
+          const colBonus = COLOR_BONUS[colorSet.size] || 0;
+          const mult = Math.max(1, Math.min(999, cBonus + connBonus + colBonus));
+          let stepScore = clearedColored * 10 * mult;
+
+          let bonusLabel = '';
+          if (this.allClearBonus) {
+            stepScore += currentOjamaRate * 30;
+            this.allClearBonus = false;
+            bonusLabel = ' + 全消しボーナス!';
+          }
+
+          this.score += stepScore;
+          this.updateScoreUI();
+
+          const totalPoints = stepScore + this.leftoverScore;
+          let ojamaGenerated = Math.floor(totalPoints / currentOjamaRate);
+          this.leftoverScore = totalPoints % currentOjamaRate;
+
+          let offsetOccurred = false;
+          if (ojamaGenerated > 0 && this.pendingOjama > 0) {
+            const canceled = Math.min(this.pendingOjama, ojamaGenerated);
+            this.pendingOjama -= canceled;
+            ojamaGenerated -= canceled;
+            offsetOccurred = true;
+            this.updateOjamaUI();
+          }
+
+          if (ojamaGenerated > 0 && this.opponent) {
+            this.opponent.pendingOjama += ojamaGenerated;
+            this.opponent.updateOjamaUI();
+          }
+
+          const callText = CHAIN_CALLS[Math.min(this.chainCount, CHAIN_CALLS.length - 1)];
+          if (offsetOccurred) {
+            sfx.offset();
+            const sub = ojamaGenerated > 0 ? `相殺返し +${ojamaGenerated}個！` : 'おじゃま相殺！';
+            this.showBanner(`${this.chainCount}連鎖！ 相殺！`, sub, 'text-emerald-300');
+          } else {
+            this.showBanner(`${this.chainCount}連鎖！ ${callText}`, `${stepScore}点${bonusLabel}`, 'text-yellow-300');
+          }
+
+          this.state = 'POPPING';
+          this.stateTimer = 330;
+        }
+
+        dropPendingOjama() {
+          const dropCount = Math.min(30, this.pendingOjama);
+          this.pendingOjama -= dropCount;
+          this.updateOjamaUI();
+
+          let remaining = dropCount;
+          const colsOrder = [0, 1, 2, 3, 4, 5];
+          while (remaining > 0) {
+            for (let i = colsOrder.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              [colsOrder[i], colsOrder[j]] = [colsOrder[j], colsOrder[i]];
+            }
+            const take = Math.min(6, remaining);
+            for (let i = 0; i < take; i++) {
+              const c = colsOrder[i];
+              for (let r = TOTAL_ROWS - 1; r >= 0; r--) {
+                if (this.grid[r][c] === 0) {
+                  this.grid[r][c] = 6;
+                  break;
+                }
+              }
+            }
+            remaining -= take;
+          }
+
+          applyGravitySim(this.grid);
+          this.state = 'OJAMA_FALL';
+          this.stateTimer = 220;
+        }
+
+        spawnPopParticles(c, r, color) {
+          const cx = c * CELL + CELL / 2;
+          const cy = (r - 1) * CELL + CELL / 2;
+          const pal = MOCHI_PALETTE[color] || MOCHI_PALETTE[1];
+          for (let i = 0; i < 6; i++) {
+            const ang = (Math.PI * 2 * i) / 6 + Math.random() * 0.4;
+            const spd = 0.06 + Math.random() * 0.09;
+            this.particles.push({
+              x: cx,
+              y: cy,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd - 0.04,
+              radius: 4.5,
+              color: pal.light,
+              life: 280
+            });
+          }
+        }
+
+        updateParticles(dt) {
+          for (let i = this.particles.length - 1; i >= 0; i--) {
+            const p = this.particles[i];
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vy += 0.0003 * dt;
+            p.life -= dt;
+            if (p.life <= 0) this.particles.splice(i, 1);
+          }
+        }
+
+        updateScoreUI() {
+          this.scoreEl.textContent = String(this.score).padStart(7, '0');
+        }
+
+        updateOjamaUI() {
+          this.ojamaTextEl.textContent = this.pendingOjama > 0 ? `${this.pendingOjama}個` : '0';
+          const ctx = this.ojamaCtx;
+          ctx.clearRect(0, 0, this.ojamaCanvas.width, this.ojamaCanvas.height);
+
+          let rem = this.pendingOjama;
+          if (rem <= 0) return;
+
+          const icons = [];
+          const units = [
+            { val: 720, type: 'crown' },
+            { val: 360, type: 'moon' },
+            { val: 180, type: 'star' },
+            { val: 30, type: 'rock' },
+            { val: 6, type: 'large' },
+            { val: 1, type: 'small' }
+          ];
+          for (const u of units) {
+            while (rem >= u.val && icons.length < 7) {
+              icons.push(u.type);
+              rem -= u.val;
+            }
+          }
+
+          let x = 10;
+          const y = 11;
+          for (const type of icons) {
+            ctx.save();
+            if (type === 'small') {
+              ctx.fillStyle = '#cbd5e1';
+              ctx.beginPath();
+              ctx.arc(x, y, 5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = '#64748b';
+              ctx.stroke();
+              x += 13;
+            } else if (type === 'large') {
+              ctx.fillStyle = '#e2e8f0';
+              ctx.beginPath();
+              ctx.arc(x + 2, y, 8, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = '#475569';
+              ctx.lineWidth = 1.5;
+              ctx.stroke();
+              x += 19;
+            } else if (type === 'rock') {
+              ctx.fillStyle = '#ef4444';
+              ctx.beginPath();
+              ctx.arc(x + 3, y, 9, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#fca5a5';
+              ctx.beginPath();
+              ctx.arc(x + 1, y - 3, 3, 0, Math.PI * 2);
+              ctx.fill();
+              x += 21;
+            } else {
+              ctx.fillStyle = '#facc15';
+              ctx.beginPath();
+              ctx.arc(x + 3, y, 9, 0, Math.PI * 2);
+              ctx.fill();
+              x += 21;
+            }
+            ctx.restore();
+          }
+        }
+
+        renderNext(next1, next2) {
+          const ctx = this.nextCtx;
+          ctx.clearRect(0, 0, this.nextCanvas.width, this.nextCanvas.height);
+          if (next1) {
+            this.drawSingleMochi(ctx, 18, 15, 19, next1.sub, 0);
+            this.drawSingleMochi(ctx, 18, 36, 19, next1.axis, 0);
+          }
+          if (next2) {
+            this.drawSingleMochi(ctx, 41, 38, 14, next2.sub, 0);
+            this.drawSingleMochi(ctx, 41, 54, 14, next2.axis, 0);
+          }
+        }
+
+        drawSingleMochi(ctx, cx, cy, size, color, connMask = 0, isFlash = false) {
+          MochiArt.draw(ctx, cx, cy, size, color, connMask, isFlash ? 'flash' : 'normal');
+        }
+
+        render() {
+          const ctx = this.ctx;
+          ctx.save();
+          ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+
+          if (this.shakeTimer > 0) {
+            const mag = (this.shakeTimer / 180) * 4;
+            ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+          }
+
+          ctx.drawImage(MochiArt.boardBg(), 0, 0, COLS * CELL, VISIBLE_ROWS * CELL);
+          this.isDanger = this.isInPinch();
+
+          const xCx = 2 * CELL + CELL / 2;
+          const xCy = 0 * CELL + CELL / 2;
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.65)';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(xCx - 7, xCy - 7);
+          ctx.lineTo(xCx + 7, xCy + 7);
+          ctx.moveTo(xCx + 7, xCy - 7);
+          ctx.lineTo(xCx - 7, xCy + 7);
+          ctx.stroke();
+
+          if (!this.isCpu && this.state === 'FALLING' && this.active) {
+            let ghostR = Math.floor(this.active.r);
+            while (this.canPlacePair(this.active.c, ghostR + 1, this.active.dir)) {
+              ghostR++;
+            }
+            const gPositions = [
+              { c: this.active.c, r: ghostR, color: this.active.axisColor },
+              {
+                c: this.active.c + DIR_OFFSET[this.active.dir].dc,
+                r: ghostR + DIR_OFFSET[this.active.dir].dr,
+                color: this.active.subColor
+              }
+            ];
+            for (const gp of gPositions) {
+              if (gp.r >= 1 && gp.r < TOTAL_ROWS) {
+                ctx.globalAlpha = 0.28;
+                MochiArt.draw(ctx, gp.c * CELL + CELL / 2, (gp.r - 1) * CELL + CELL / 2, CELL, gp.color, 0, 'normal');
+                ctx.globalAlpha = 1;
+              }
+            }
+          }
+
+          const popSet = new Set(this.poppingCells.map(p => `${p.r}_${p.c}`));
+          const isFlashFrame = this.state === 'POPPING' && Math.floor(this.stateTimer / 55) % 2 === 0;
+
+          for (let r = 1; r < TOTAL_ROWS; r++) {
+            for (let c = 0; c < COLS; c++) {
+              const color = this.grid[r][c];
+              if (color === 0) continue;
+
+              let connMask = 0;
+              if (color >= 1 && color <= 5) {
+                if (r > 1 && this.grid[r - 1][c] === color) connMask |= 1;
+                if (c < COLS - 1 && this.grid[r][c + 1] === color) connMask |= 2;
+                if (r < TOTAL_ROWS - 1 && this.grid[r + 1][c] === color) connMask |= 4;
+                if (c > 0 && this.grid[r][c - 1] === color) connMask |= 8;
+              }
+
+              const cx = c * CELL + CELL / 2;
+              const cy = (r - 1) * CELL + CELL / 2;
+              const popping = popSet.has(`${r}_${c}`);
+              const face = popping ? (isFlashFrame ? 'flash' : 'happy') : this.isDanger ? 'worried' : 'normal';
+              MochiArt.draw(ctx, cx, cy, CELL, color, connMask, face, { squish: this.squish[`${r}_${c}`] || 0 });
+            }
+          }
+
+          if (this.state === 'FALLING' && this.active) {
+            const axX = this.active.c * CELL + CELL / 2;
+            const axY = (this.active.r - 1) * CELL + CELL / 2;
+            const subX = (this.active.c + DIR_OFFSET[this.active.dir].dc) * CELL + CELL / 2;
+            const subY = (this.active.r + DIR_OFFSET[this.active.dir].dr - 1) * CELL + CELL / 2;
+
+            this.drawSingleMochi(ctx, subX, subY, CELL, this.active.subColor, 0, false);
+            this.drawSingleMochi(ctx, axX, axY, CELL, this.active.axisColor, 0, false);
+
+            // 軸もちの目印（やわらかく点滅）
+            ctx.strokeStyle = `rgba(255, 255, 255, ${0.35 + 0.25 * Math.sin(performance.now() / 160)})`;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(axX, axY, CELL * 0.5, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          for (const p of this.particles) {
+            ctx.fillStyle = p.color;
+            ctx.globalAlpha = Math.max(0, p.life / 280);
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+          ctx.restore();
+        }
+      }
+
+      // ==========================================
+      // 5. 共通配もちジェネレータ
+      // ==========================================
+      class SharedTsumoQueue {
+        constructor() {
+          this.list = [];
+        }
+        reset() {
+          this.list = [];
+        }
+        get(index) {
+          while (this.list.length <= index) {
+            const maxColors = this.list.length < 2 ? 3 : 4;
+            this.list.push({
+              axis: 1 + Math.floor(Math.random() * maxColors),
+              sub: 1 + Math.floor(Math.random() * maxColors)
+            });
+          }
+          return this.list[index];
+        }
+      }
+
+      // ==========================================
+      // 6. ゲーム進行管理・イベントバインド
+      // ==========================================
+      const sharedQueue = new SharedTsumoQueue();
+      let currentCpuIdx = 2;
+      let winsP1 = 0;
+      let winsCpu = 0;
+      let matchTimeMs = 0;
+      let currentOjamaRate = 70;
+      let isPaused = false;
+      let matchOver = true;
+      let inTitle = true;
+      let matchSerial = 0;
+
+      const p1 = new MochiBoard(
+        1,
+        false,
+        document.getElementById('p1-canvas'),
+        document.getElementById('p1-ojama-canvas'),
+        document.getElementById('p1-next-canvas'),
+        document.getElementById('p1-score'),
+        document.getElementById('p1-ojama-text'),
+        document.getElementById('p1-overlay')
+      );
+
+      const p2 = new MochiBoard(
+        2,
+        true,
+        document.getElementById('p2-canvas'),
+        document.getElementById('p2-ojama-canvas'),
+        document.getElementById('p2-next-canvas'),
+        document.getElementById('p2-score'),
+        document.getElementById('p2-ojama-text'),
+        document.getElementById('p2-overlay')
+      );
+
+      p1.opponent = p2;
+      p2.opponent = p1;
+
+      const statusBadge = document.getElementById('status-badge');
+      const timerDisplay = document.getElementById('timer-display');
+      const rateDisplay = document.getElementById('rate-display');
+      const winCounter = document.getElementById('win-counter');
+      const cpuNameLabel = document.getElementById('cpu-name-label');
+      const cpuSelect = document.getElementById('cpu-select');
+      const bgmSelect = document.getElementById('bgm-select');
+
+      function ensureAudioStarted() {
+        sfx.init();
+        if (inTitle) {
+          if (!sfx.isPlayingBgm && sfx.enabled && sfx.bgmMode !== 'off') sfx.startBgm(0, 3);
+          return;
+        }
+        if (!isPaused && !matchOver && !sfx.isPlayingBgm && sfx.enabled && sfx.bgmMode !== 'off') {
+          sfx.startBgm(currentCpuIdx);
+        }
+      }
+
+      function startNewMatch() {
+        hideScreens();
+        matchSerial++;
+        currentCpuIdx = parseInt(cpuSelect.value, 10) || 0;
+        const profile = CPU_PROFILES[currentCpuIdx];
+        cpuNameLabel.textContent = `CPU (${profile.name})`;
+        statusBadge.textContent = `VS ${profile.name}`;
+        document.getElementById('cpu-thought').textContent = profile.desc;
+
+        sharedQueue.reset();
+        matchTimeMs = 0;
+        currentOjamaRate = 70;
+        isPaused = false;
+        matchOver = false;
+        sfx.tempoMultiplier = 1.0;
+        document.getElementById('btn-pause').textContent = '一時停止 (P)';
+
+        p1.reset();
+        p2.reset();
+        p1.state = 'SPAWN';
+        p2.state = 'SPAWN';
+
+        sfx.stopBgm();
+        sfx.startBgm(currentCpuIdx);
+        document.getElementById('game-root').focus();
+      }
+
+      function togglePause() {
+        if (matchOver) return;
+        isPaused = !isPaused;
+        document.getElementById('btn-pause').textContent = isPaused ? '再開 (P)' : '一時停止 (P)';
+        if (isPaused) {
+          sfx.stopBgm();
+          p1.showBanner('PAUSED', 'Pキーまたは再開ボタンで復帰', 'text-white');
+        } else {
+          p1.overlayEl.innerHTML = '';
+          sfx.startBgm(currentCpuIdx);
+        }
+      }
+
+      // 初回操作でAudioContextのロックを自動解除してBGM再生
+      window.addEventListener('pointerdown', ensureAudioStarted, { passive: true });
+
+      window.addEventListener('keydown', (e) => {
+        ensureAudioStarted();
+        if (inTitle) {
+          if (e.code === 'Enter' || e.code === 'Space') {
+            e.preventDefault();
+            startNewMatch();
+          } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+            e.preventDefault();
+            const n = CPU_PROFILES.length;
+            const cur = parseInt(cpuSelect.value, 10) || 0;
+            selectCpu((cur + (e.code === 'ArrowLeft' ? n - 1 : 1)) % n);
+          }
+          return;
+        }
+        if (!resultScreen.classList.contains('hidden-screen')) {
+          if (e.code === 'Enter' || e.code === 'Space') {
+            e.preventDefault();
+            startNewMatch();
+          } else if (e.code === 'Escape') {
+            showTitle();
+          }
+          return;
+        }
+        if (['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Space'].includes(e.code)) {
+          e.preventDefault();
+        }
+        if (e.code === 'KeyR') {
+          startNewMatch();
+          return;
+        }
+        if (e.code === 'KeyP') {
+          togglePause();
+          return;
+        }
+        if (e.code === 'KeyM') {
+          document.getElementById('btn-sound').click();
+          return;
+        }
+        if (isPaused || matchOver) return;
+
+        switch (e.code) {
+          case 'ArrowLeft':
+          case 'KeyA':
+            p1.moveHorizontal(-1);
+            break;
+          case 'ArrowRight':
+          case 'KeyD':
+            p1.moveHorizontal(1);
+            break;
+          case 'ArrowDown':
+          case 'KeyS':
+            if (p1.active) p1.active.softDrop = true;
+            break;
+          case 'KeyZ':
+          case 'KeyQ':
+            p1.rotate(-1);
+            break;
+          case 'KeyX':
+          case 'ArrowUp':
+          case 'KeyW':
+          case 'KeyE':
+            p1.rotate(1);
+            break;
+          case 'Space':
+          case 'KeyC':
+            p1.hardDrop();
+            break;
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+          if (p1.active) p1.active.softDrop = false;
+        }
+      });
+
+      document.getElementById('btn-start').addEventListener('click', startNewMatch);
+      document.getElementById('btn-pause').addEventListener('click', togglePause);
+      document.getElementById('btn-sound').addEventListener('click', (e) => {
+        sfx.enabled = !sfx.enabled;
+        const btn = e.currentTarget;
+        btn.innerHTML = sfx.enabled
+          ? '<span id="sound-icon" class="bgm-playing">🔊</span> 音ON'
+          : '<span id="sound-icon">🔇</span> 音OFF';
+        if (sfx.enabled && !isPaused && !matchOver) {
+          sfx.startBgm(currentCpuIdx);
+        } else {
+          sfx.stopBgm();
+        }
+      });
+
+      bgmSelect.addEventListener('change', () => {
+        sfx.bgmMode = bgmSelect.value;
+        sfx.stopBgm();
+        if (!isPaused && !matchOver) {
+          sfx.startBgm(currentCpuIdx);
+        }
+      });
+
+      cpuSelect.addEventListener('change', startNewMatch);
+
+      // ボタン操作（押しっぱなしでリピート）
+      function doAct(act) {
+        if (isPaused || matchOver) return;
+        if (act === 'left') p1.moveHorizontal(-1);
+        if (act === 'right') p1.moveHorizontal(1);
+        if (act === 'down' && p1.active) p1.active.softDrop = true;
+        if (act === 'rotL') p1.rotate(-1);
+        if (act === 'rotR') p1.rotate(1);
+        if (act === 'drop') p1.hardDrop();
+      }
+      document.querySelectorAll('[data-act]').forEach((btn) => {
+        const act = btn.getAttribute('data-act');
+        const repeatable = act === 'left' || act === 'right' || act === 'down';
+        let delayId = null;
+        let repeatId = null;
+        const stop = () => {
+          clearTimeout(delayId);
+          clearInterval(repeatId);
+          delayId = repeatId = null;
+          if (act === 'down' && p1.active) p1.active.softDrop = false;
+        };
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          ensureAudioStarted();
+          doAct(act);
+          if (repeatable) {
+            stop();
+            if (act === 'down' && p1.active) p1.active.softDrop = true;
+            delayId = setTimeout(() => {
+              repeatId = setInterval(() => doAct(act), act === 'down' ? 40 : 65);
+            }, 170);
+          }
+        });
+        btn.addEventListener('pointerup', stop);
+        btn.addEventListener('pointercancel', stop);
+        btn.addEventListener('pointerleave', stop);
+        btn.addEventListener('contextmenu', (e) => e.preventDefault());
+      });
+
+      // 1P盤面のスワイプ / タップ操作
+      (() => {
+        const el = document.getElementById('p1-canvas');
+        const STEP = 22; // 横移動1マスあたりのスワイプ量(px)
+        let sx = 0, sy = 0, lastX = 0, t0 = 0, moved = false, softing = false, id = null;
+        el.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          ensureAudioStarted();
+          id = e.pointerId;
+          el.setPointerCapture(id);
+          sx = lastX = e.clientX;
+          sy = e.clientY;
+          t0 = performance.now();
+          moved = false;
+          softing = false;
+        });
+        el.addEventListener('pointermove', (e) => {
+          if (e.pointerId !== id || isPaused || matchOver) return;
+          let dx = e.clientX - lastX;
+          while (Math.abs(dx) >= STEP) {
+            const dir = dx > 0 ? 1 : -1;
+            p1.moveHorizontal(dir);
+            lastX += dir * STEP;
+            dx = e.clientX - lastX;
+            moved = true;
+          }
+          const dy = e.clientY - sy;
+          if (dy > 40 && Math.abs(dy) > Math.abs(e.clientX - sx)) {
+            softing = true;
+            moved = true;
+            if (p1.active) p1.active.softDrop = true;
+          }
+        });
+        const end = (e) => {
+          if (e.pointerId !== id) return;
+          id = null;
+          if (p1.active) p1.active.softDrop = false;
+          if (isPaused || matchOver) return;
+          const dt = performance.now() - t0;
+          const dy = e.clientY - sy;
+          const dx = e.clientX - sx;
+          if (dy > 60 && dt < 260 && Math.abs(dy) > Math.abs(dx) * 1.5) {
+            p1.hardDrop(); // 素早く下にはらう = 即設置
+          } else if (!moved && !softing && dt < 300) {
+            const rect = el.getBoundingClientRect();
+            p1.rotate(e.clientX - rect.left < rect.width / 2 ? -1 : 1);
+          }
+        };
+        el.addEventListener('pointerup', end);
+        el.addEventListener('pointercancel', end);
+      })();
+
+      // 画面幅に合わせて盤面全体を縮小表示
+      function fitStage() {
+        const stage = document.getElementById('stage');
+        const root = document.getElementById('game-root');
+        const style = getComputedStyle(root);
+        const avail = root.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const scale = Math.min(1.25, avail / 496);
+        stage.style.zoom = String(Math.max(0.5, scale));
+      }
+      window.addEventListener('resize', fitStage);
+      window.addEventListener('orientationchange', () => setTimeout(fitStage, 200));
+      fitStage();
+
+// ==========================================
+      // 7. タイトル画面・リザルト画面
+      // ==========================================
+      const titleScreen = document.getElementById('title-screen');
+      const resultScreen = document.getElementById('result-screen');
+      const CRESTS = [
+        { k: '狛', c: '#fbbf24' },
+        { k: '狸', c: '#d6a35c' },
+        { k: '狐', c: '#fb923c' },
+        { k: '天', c: '#f87171' },
+        { k: '鬼', c: '#c084fc' }
+      ];
+
+      const titleFx = { canvas: document.getElementById('title-canvas'), ctx: null, items: [], w: 0, h: 0 };
+      function resizeTitleCanvas() {
+        const w = titleScreen.clientWidth;
+        const h = titleScreen.clientHeight;
+        if (!w || !h) return;
+        titleFx.w = w;
+        titleFx.h = h;
+        titleFx.canvas.width = Math.round(w * DPR);
+        titleFx.canvas.height = Math.round(h * DPR);
+        titleFx.ctx = titleFx.canvas.getContext('2d');
+        titleFx.ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+        if (titleFx.items.length === 0) {
+          for (let i = 0; i < 14; i++) titleFx.items.push(spawnTitleMochi(true));
+        }
+      }
+      function spawnTitleMochi(randomY) {
+        const size = [22, 28, 34, 40][Math.floor(Math.random() * 4)];
+        return {
+          x: Math.random() * (titleFx.w || 400),
+          y: randomY ? Math.random() * (titleFx.h || 400) : -size,
+          vy: 0.012 + Math.random() * 0.025,
+          rot: (Math.random() - 0.5) * 0.6,
+          vr: (Math.random() - 0.5) * 0.0006,
+          size,
+          color: 1 + Math.floor(Math.random() * 5)
+        };
+      }
+      function updateTitleFx(dt) {
+        const fx = titleFx;
+        if (!fx.ctx) return;
+        fx.ctx.clearRect(0, 0, fx.w, fx.h);
+        for (let i = 0; i < fx.items.length; i++) {
+          const it = fx.items[i];
+          it.y += it.vy * dt;
+          it.rot += it.vr * dt;
+          if (it.y - it.size > fx.h) fx.items[i] = spawnTitleMochi(false);
+          fx.ctx.save();
+          fx.ctx.translate(it.x, it.y);
+          fx.ctx.rotate(it.rot);
+          MochiArt.draw(fx.ctx, 0, 0, it.size, it.color, 0, 'normal');
+          fx.ctx.restore();
+        }
+      }
+
+      function selectCpu(idx) {
+        cpuSelect.value = String(idx);
+        document.querySelectorAll('.cpu-card').forEach((el) => {
+          el.setAttribute('aria-pressed', el.dataset.cpu === String(idx) ? 'true' : 'false');
+        });
+        document.getElementById('cpu-desc').textContent = `Lv.${idx + 1} ${CPU_PROFILES[idx].name}：${CPU_PROFILES[idx].desc}`;
+        if (sfx.ctx) sfx.move();
+      }
+
+      function syncSoundLabels() {
+        document.getElementById('btn-title-sound').textContent = sfx.enabled ? '🔊 音ON' : '🔇 音OFF';
+      }
+
+      function buildTitle() {
+        document.getElementById('cpu-cards').innerHTML = CPU_PROFILES.map((p, i) => `
+          <button class="cpu-card flex flex-col items-center gap-1 py-2 rounded-xl border border-[var(--border)] bg-black/20 hover:bg-black/30" data-cpu="${i}" aria-pressed="false">
+            <span class="crest" style="color:${CRESTS[i].c}">${CRESTS[i].k}</span>
+            <span class="text-xs font-bold leading-none whitespace-nowrap">${p.name}</span>
+            <span class="text-xs leading-none font-mono" style="color:${CRESTS[i].c}">Lv.${i + 1}</span>
+          </button>`).join('');
+        document.querySelectorAll('.cpu-card').forEach((el) => {
+          el.addEventListener('click', () => selectCpu(parseInt(el.dataset.cpu, 10)));
+        });
+        document.querySelectorAll('canvas[data-mochi]').forEach((cv) => {
+          const g = setupHiDPI(cv);
+          MochiArt.draw(g, 20, 22, 34, parseInt(cv.dataset.mochi, 10), 0, 'normal');
+        });
+        document.getElementById('btn-title-start').addEventListener('click', startNewMatch);
+        document.getElementById('btn-howto').addEventListener('click', () => {
+          document.getElementById('howto').classList.toggle('hidden');
+        });
+        document.getElementById('btn-title-sound').addEventListener('click', () => {
+          document.getElementById('btn-sound').click();
+          syncSoundLabels();
+          if (sfx.enabled) {
+            sfx.stopBgm();
+            sfx.startBgm(0, 3);
+          }
+        });
+        document.getElementById('btn-to-title').addEventListener('click', showTitle);
+        document.getElementById('btn-again').addEventListener('click', startNewMatch);
+        document.getElementById('btn-result-title').addEventListener('click', showTitle);
+        resultCtx = setupHiDPI(document.getElementById('result-mochi'));
+        selectCpu(parseInt(cpuSelect.value, 10) || 0);
+        window.addEventListener('resize', resizeTitleCanvas);
+      }
+
+      let resultCtx = null;
+      function showTitle() {
+        inTitle = true;
+        matchOver = true;
+        isPaused = false;
+        matchSerial++;
+        p1.reset();
+        p2.reset();
+        resultScreen.classList.add('hidden-screen');
+        titleScreen.classList.remove('hidden-screen');
+        document.getElementById('cpu-thought').textContent = '対戦相手をえらんでね';
+        sfx.stopBgm();
+        if (sfx.ctx && sfx.ctx.state === 'running') sfx.startBgm(0, 3);
+        syncSoundLabels();
+        requestAnimationFrame(resizeTitleCanvas);
+      }
+
+      function hideScreens() {
+        inTitle = false;
+        titleScreen.classList.add('hidden-screen');
+        resultScreen.classList.add('hidden-screen');
+      }
+
+      function showResult(outcome) {
+        const title = document.getElementById('result-title');
+        const sub = document.getElementById('result-sub');
+        const name = CPU_PROFILES[currentCpuIdx].name;
+        if (outcome === 'win') {
+          title.textContent = 'かち！';
+          sub.textContent = `${name}に勝ちました（通算 ${winsP1} - ${winsCpu}）`;
+        } else if (outcome === 'lose') {
+          title.textContent = 'まけ…';
+          sub.textContent = `${name}にやられた！（通算 ${winsP1} - ${winsCpu}）`;
+        } else {
+          title.textContent = 'ひきわけ';
+          sub.textContent = `通算 ${winsP1} - ${winsCpu}`;
+        }
+        resultCtx.clearRect(0, 0, 64, 64);
+        MochiArt.draw(resultCtx, 32, 34, 54, outcome === 'lose' ? 3 : 1, 0, outcome === 'lose' ? 'worried' : 'happy');
+        resultScreen.classList.remove('hidden-screen');
+      }
+
+      let lastTime = performance.now();
+      function loop(now) {
+        const dt = Math.max(0, Math.min(50, now - lastTime));
+        lastTime = now;
+
+        if (!isPaused && !matchOver) {
+          matchTimeMs += dt;
+          const totalSec = Math.floor(matchTimeMs / 1000);
+          const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+          const ss = String(totalSec % 60).padStart(2, '0');
+          timerDisplay.textContent = `${mm}:${ss}`;
+
+          if (totalSec >= 96) {
+            const steps = Math.floor((totalSec - 96) / 16) + 1;
+            currentOjamaRate = Math.max(10, Math.floor(70 * Math.pow(0.75, steps)));
+          } else {
+            currentOjamaRate = 70;
+          }
+          rateDisplay.textContent = `レート:${currentOjamaRate}`;
+
+          // ピンチ時またはマージンタイム突入でBGMテンポアップ！
+          const isPinch = p1.isInPinch() || p2.isInPinch() || totalSec >= 96;
+          sfx.tempoMultiplier = isPinch ? 1.18 : 1.0;
+
+          p1.update(dt, sharedQueue, currentOjamaRate);
+          p2.update(dt, sharedQueue, currentOjamaRate);
+
+          if (p1.state === 'OVER' || p2.state === 'OVER') {
+            matchOver = true;
+            if (p1.state === 'OVER' && p2.state === 'OVER') {
+              sfx.stopBgm();
+              statusBadge.textContent = 'DRAW! 引き分け';
+            } else if (p2.state === 'OVER') {
+              winsP1++;
+              sfx.win();
+              statusBadge.textContent = '1P WIN! 勝利！';
+              p1.showBanner('WIN!! 勝利！', 'Rキーまたは新規対戦で再戦', 'text-yellow-300');
+              p2.showBanner('ぺしゃんこ…', '', 'text-rose-400');
+            } else {
+              winsCpu++;
+              sfx.lose();
+              statusBadge.textContent = 'CPU WIN! 敗北...';
+              p1.showBanner('ぺしゃんこ…', 'Rキーまたは新規対戦でリベンジ', 'text-rose-400');
+              p2.showBanner('WIN!!', '', 'text-yellow-300');
+            }
+            winCounter.textContent = `1P ${winsP1} - ${winsCpu} CPU`;
+            const outcome = p1.state === 'OVER' && p2.state === 'OVER' ? 'draw' : p2.state === 'OVER' ? 'win' : 'lose';
+            const mid = matchSerial;
+            setTimeout(() => {
+              if (matchOver && !inTitle && mid === matchSerial) showResult(outcome);
+            }, 1300);
+          }
+        }
+
+        if (inTitle) updateTitleFx(dt);
+        p1.render();
+        p2.render();
+        requestAnimationFrame(loop);
+      }
+
+      buildTitle();
+      showTitle();
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
