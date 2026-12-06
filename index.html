@@ -2398,15 +2398,129 @@
         }
       };
 
+      // キャラポートレート画像プリロード (assets/chars/*.jpg)
+      const CHAR_IMAGES = {};
+      const stageCardContexts = new Map();
+      function preloadCharImages() {
+        const ids = ['player', ...STAGES.map(s => s.id)];
+        ids.forEach((id) => {
+          const img = new Image();
+          img.decoding = 'async';
+          img.onload = () => {
+            if (stageCardContexts.has(id)) {
+              const entry = stageCardContexts.get(id);
+              CharacterArt.drawEnemy(entry.ctx, entry.idx, 42, 'normal', 0);
+            }
+          };
+          img.src = `assets/chars/${id}.jpg`;
+          CHAR_IMAGES[id] = img;
+        });
+      }
+
       const CharacterArt = {
         drawPlayer(ctx, size, mood = 'normal', time = 0) {
+          const img = CHAR_IMAGES.player;
+          if (img && img.complete && img.naturalWidth > 0) {
+            this._drawPortraitImg(ctx, img, CHAR_DESIGNS.komochi.accent, size, mood, time);
+            return;
+          }
           this._drawGirl(ctx, CHAR_DESIGNS.komochi, size, mood, time);
         },
 
         drawEnemy(ctx, stageIdx, size, mood = 'normal', time = 0) {
           const st = STAGES[stageIdx] || STAGES[0];
+          const img = CHAR_IMAGES[st.id];
+          if (img && img.complete && img.naturalWidth > 0) {
+            this._drawPortraitImg(ctx, img, st.accent, size, mood, time);
+            return;
+          }
           const design = CHAR_DESIGNS[st.id] || CHAR_DESIGNS.komainu;
           this._drawGirl(ctx, design, size, mood, time);
+        },
+
+        _drawPortraitImg(ctx, img, accent, size, mood, time) {
+          ctx.save();
+          ctx.clearRect(0, 0, size, size);
+          const s = size / 64;
+          const cx = size / 2;
+          const cy = size / 2;
+
+          // ライブ動き（呼吸・バウンス・震え）
+          const shakeX = mood === 'pinch' ? Math.sin(time * 0.048) * 1.4 * s : 0;
+          const bobY = mood === 'lose'
+            ? 1.5 * s
+            : mood === 'win'
+              ? -Math.abs(Math.sin(time * 0.008)) * 3.0 * s
+              : Math.sin(time * (mood === 'attack' ? 0.014 : 0.004)) * (mood === 'attack' ? 1.8 : 0.9) * s;
+          const zoom = mood === 'attack'
+            ? 1.09 + Math.sin(time * 0.02) * 0.03
+            : mood === 'win'
+              ? 1.05
+              : mood === 'lose'
+                ? 0.98
+                : 1.02 + Math.sin(time * 0.0035) * 0.012;
+
+          ctx.save();
+          ctx.translate(cx + shakeX, cy + bobY);
+          ctx.scale(zoom, zoom);
+          if (mood === 'lose') ctx.filter = 'saturate(0.45) brightness(0.78)';
+          else if (mood === 'attack') ctx.filter = 'brightness(1.08) contrast(1.05)';
+          ctx.drawImage(img, -size / 2, -size / 2, size, size);
+          ctx.filter = 'none';
+          ctx.restore();
+
+          // 状態オーバーレイ演出
+          if (mood === 'attack' || mood === 'win') {
+            const pulse = 0.55 + 0.35 * Math.sin(time * 0.015);
+            ctx.strokeStyle = hexA(accent, pulse);
+            ctx.lineWidth = Math.max(1.5, 2.4 * s);
+            ctx.strokeRect(1 * s, 1 * s, size - 2 * s, size - 2 * s);
+            // キラキラ星
+            ctx.fillStyle = '#fef08a';
+            const a = time * 0.004;
+            for (let i = 0; i < 3; i++) {
+              const px = cx + Math.cos(a + i * 2.1) * (24 * s);
+              const py = cy + Math.sin(a * 1.3 + i * 2.1) * (22 * s);
+              const r = (1.6 + 0.8 * Math.sin(time * 0.012 + i)) * s;
+              ctx.beginPath();
+              ctx.moveTo(px, py - r * 1.8); ctx.lineTo(px + r * 0.6, py - r * 0.6);
+              ctx.lineTo(px + r * 1.8, py); ctx.lineTo(px + r * 0.6, py + r * 0.6);
+              ctx.lineTo(px, py + r * 1.8); ctx.lineTo(px - r * 0.6, py + r * 0.6);
+              ctx.lineTo(px - r * 1.8, py); ctx.lineTo(px - r * 0.6, py - r * 0.6);
+              ctx.closePath(); ctx.fill();
+            }
+          } else if (mood === 'pinch') {
+            // ピンチ赤ビネット＋青い汗マーク
+            const vg = ctx.createRadialGradient(cx, cy, size * 0.25, cx, cy, size * 0.62);
+            vg.addColorStop(0, 'rgba(239, 68, 68, 0)');
+            vg.addColorStop(1, `rgba(239, 68, 68, ${0.28 + 0.14 * Math.sin(time * 0.016)})`);
+            ctx.fillStyle = vg;
+            ctx.fillRect(0, 0, size, size);
+
+            ctx.fillStyle = '#7dd3fc';
+            ctx.strokeStyle = '#0284c7';
+            ctx.lineWidth = Math.max(0.8, 1.0 * s);
+            const sx = size * 0.8;
+            const sy = size * 0.16 + Math.sin(time * 0.012) * 1.5 * s;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.quadraticCurveTo(sx + 4.5 * s, sy + 7.5 * s, sx, sy + 10.5 * s);
+            ctx.quadraticCurveTo(sx - 4.5 * s, sy + 7.5 * s, sx, sy);
+            ctx.fill();
+            ctx.stroke();
+          } else if (mood === 'lose') {
+            // ぐるぐる星
+            ctx.strokeStyle = '#fde047';
+            ctx.fillStyle = '#fef08a';
+            ctx.lineWidth = Math.max(1, 1.4 * s);
+            const a = time * 0.006;
+            for (let i = 0; i < 3; i++) {
+              const px = cx + Math.cos(a + i * 2.1) * (16 * s);
+              const py = size * 0.17 + Math.sin(a + i * 2.1) * (4 * s);
+              ctx.beginPath(); ctx.arc(px, py, 2.2 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            }
+          }
+          ctx.restore();
         },
 
         _drawGirl(ctx, d, size, mood, time) {
@@ -4329,9 +4443,11 @@
           `;
         }).join('');
 
+        stageCardContexts.clear();
         container.querySelectorAll('canvas[data-stage-char]').forEach((cv) => {
           const idx = parseInt(cv.dataset.stageChar, 10);
           const g = setupHiDPI(cv);
+          stageCardContexts.set(STAGES[idx].id, { ctx: g, idx });
           CharacterArt.drawEnemy(g, idx, 42, 'normal', 0);
         });
 
@@ -4643,6 +4759,7 @@
         requestAnimationFrame(loop);
       }
 
+      preloadCharImages();
       buildTitle();
       showTitle();
       requestAnimationFrame(loop);
