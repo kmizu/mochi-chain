@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mochi-chain-v3';
+const CACHE_NAME = 'mochi-chain-v4';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -29,6 +29,22 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const isNav = event.request.mode === 'navigate' || event.request.url.endsWith('.html');
+  if (isNav) {
+    // HTMLは常に最新を優先（オフライン時はキャッシュにフォールバック）
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(event.request))
+    );
+    return;
+  }
   event.respondWith(
     caches.match(event.request).then((cached) => {
       const networkFetch = fetch(event.request)

@@ -2031,9 +2031,10 @@
           const full = size + m * 2;
           const sq = opts.squish || 0;
           if (sq > 0) {
-            const e = Math.cos((1 - sq) * Math.PI * 2.2) * sq;
-            const sx = 1 + 0.14 * e;
-            const sy = 1 - 0.16 * e;
+            // 上に跳ね返らず、着地時に1回だけごく控えめに沈んで戻る
+            const e = Math.sin(sq * Math.PI) * 0.07;
+            const sx = 1 + e;
+            const sy = 1 - e;
             const bottom = cy + size / 2 + m;
             ctx.drawImage(spr, cx - (full * sx) / 2, bottom - full * sy, full * sx, full * sy);
           } else {
@@ -3401,14 +3402,20 @@
               : baseSpeed;
 
             const nextR = this.active.r + dropSpeed * dt;
-            if (this.canPlacePair(this.active.c, nextR, this.active.dir)) {
+            // 現在位置から下に到達できる最大整数行を求め、絶対に上へ跳ね返らないように着地させる
+            let landR = Math.floor(this.active.r);
+            while (this.canPlacePair(this.active.c, landR + 1, this.active.dir)) {
+              landR++;
+            }
+            if (nextR < landR) {
               this.active.r = nextR;
+              this.active.lockTimer = 0;
               if (this.active.softDrop && !this.isCpu) {
                 this.score += 1;
                 this.updateScoreUI();
               }
             } else {
-              this.active.r = Math.floor(this.active.r);
+              this.active.r = landR;
               this.active.lockTimer += dt;
               const lockLimit = this.active.softDrop ? 90 : 380;
               if (this.active.lockTimer >= lockLimit) this.lockActivePiece();
